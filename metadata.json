@@ -1,0 +1,8 @@
+{
+  "name": "AI Glasses Toolkit",
+  "description": "Unified Ray-Ban Meta smart glasses bridge for Meta Muse, Gemini Live, and hands-free AI Meeting Notes with cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

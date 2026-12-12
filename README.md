@@ -1,11 +1,6 @@
-<div align="center">
-
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-
-  <h1>Built with AI Studio</h2>
-
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+<h1><b>Muse Bridge</b></h1>
+<br>
+Muse Bridge is an Android app vibe coded in Google AI Studio and tested on a Google Pixel 11 Pro and Meta Audio Burbank Glasses.
+<br>
+<br>
+The purpose of the app is to allow meta glasses to initiate Muse Agent Calls so the user can initiate/end calls with their Muse agent by simply double or triple tapping the touch controls on the Meta glasses.

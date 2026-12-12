@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId}/meeting_notes/{noteId} {
+      function isValidId(id) {
+        return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      }
+
+      function isValidEditableFields(data) {
+        return data.title is string &&
+          data.title.size() >= 1 &&
+          data.title.size() <= 160 &&
+          data.summary is string &&
+          data.summary.size() <= 4000 &&
+          data.keyPoints is list &&
+          data.keyPoints.size() <= 25 &&
+          data.actionItems is list &&
+          data.actionItems.size() <= 30;
+      }
+
+      allow get: if request.auth != null && request.auth.uid == userId && isValidId(noteId);
+      allow list: if request.auth != null && request.auth.uid == userId;
+
+      allow create: if request.auth != null &&
+        request.auth.uid == userId &&
+        isValidId(noteId) &&
+        request.resource.data.keys().size() == 11 &&
+        request.resource.data.keys().hasAll([
+          'userId',
+          'title',
+          'summary',
+          'keyPoints',
+          'actionItems',
+          'transcript',
+          'durationSec',
+          'audioSource',
+          'triggerOrigin',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        request.resource.data.userId == userId &&
+        isValidEditableFields(request.resource.data) &&
+        request.resource.data.transcript is string &&
+        request.resource.data.transcript.size() <= 40000 &&
+        request.resource.data.durationSec is int &&
+        request.resource.data.durationSec >= 0 &&
+        request.resource.data.durationSec <= 28800 &&
+        request.resource.data.audioSource is string &&
+        request.resource.data.audioSource.matches('^(GLASSES_MIC|PHONE_MIC|TEAMS_DUAL_STREAM|GOOGLE_MEET_DUAL_STREAM)$') &&
+        request.resource.data.triggerOrigin is string &&
+        request.resource.data.triggerOrigin.matches('^(GLASSES_GESTURE|IN_APP)$') &&
+        request.resource.data.createdAt is timestamp &&
+        request.resource.data.createdAt <= request.time &&
+        request.resource.data.updatedAt is timestamp &&
+        request.resource.data.updatedAt <= request.time;
+
+      allow update: if request.auth != null &&
+        request.auth.uid == userId &&
+        isValidId(noteId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title',
+          'summary',
+          'keyPoints',
+          'actionItems',
+          'updatedAt'
+        ]) &&
+        isValidEditableFields(request.resource.data) &&
+        request.resource.data.updatedAt is timestamp &&
+        request.resource.data.updatedAt <= request.time;
+
+      allow delete: if request.auth != null && request.auth.uid == userId && isValidId(noteId);
+    }
+  }
+}

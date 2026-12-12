@@ -1,0 +1,80 @@
+{
+  "entities": {
+    "MeetingNote": {
+      "title": "MeetingNote",
+      "description": "AI-transcribed and summarized meeting note captured via smart glasses or phone microphone.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise AI-generated or user-edited meeting title (1-160 characters)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Executive summary of the meeting (up to 4000 characters)."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Bounded list of up to 25 key discussion points."
+        },
+        "actionItems": {
+          "type": "array",
+          "description": "Bounded list of up to 30 follow-up action items."
+        },
+        "transcript": {
+          "type": "string",
+          "description": "Cleaned meeting transcript (up to 40000 characters)."
+        },
+        "durationSec": {
+          "type": "integer",
+          "description": "Recording duration in seconds (0-28800)."
+        },
+        "audioSource": {
+          "type": "string",
+          "enum": ["GLASSES_MIC", "PHONE_MIC", "TEAMS_DUAL_STREAM", "GOOGLE_MEET_DUAL_STREAM"],
+          "description": "Audio capture source used for the recording (in-person glasses/phone mic or dual-stream Teams/Google Meet call capture)."
+        },
+        "triggerOrigin": {
+          "type": "string",
+          "enum": ["GLASSES_GESTURE", "IN_APP"],
+          "description": "Whether the recording was started from a glasses gesture or in-app control."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp; clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "summary",
+        "keyPoints",
+        "actionItems",
+        "transcript",
+        "durationSec",
+        "audioSource",
+        "triggerOrigin",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/meeting_notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/MeetingNote"
+      },
+      "description": "Per-user AI Meeting Notes stored under the authenticated owner's document namespace."
+    }
+  }
+}

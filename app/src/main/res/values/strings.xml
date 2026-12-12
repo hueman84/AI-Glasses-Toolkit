@@ -1,0 +1,209 @@
+<resources>
+    <string name="app_name">AI Glasses Toolkit</string>
+    <string name="app_subtitle">Smart Glasses Assistant &amp; Meeting Hub</string>
+    <string name="notification_channel_name">AI Glasses Toolkit Listener</string>
+    <string name="notification_channel_desc">Keeps the Bluetooth hardware trigger and hands-free meeting recorder active while smart glasses are connected.</string>
+    <string name="notification_title_listening">AI Glasses Toolkit Active</string>
+    <string name="notification_action_trigger">Trigger Default</string>
+    <string name="notification_action_stop">Stop</string>
+    <string name="assist_trigger_label">AI Glasses Toolkit Trigger</string>
+
+    <string name="tab_bridge_label">Bridge</string>
+    <string name="tab_bridge_full">AI Assistant Bridge</string>
+    <string name="tab_meetings_label">Meeting Notes</string>
+    <string name="tab_settings_label">Settings</string>
+
+    <string name="status_listening">LISTENING</string>
+    <string name="status_standby">STANDBY</string>
+    <string name="status_cooldown">COOLDOWN %1$ds</string>
+    <string name="status_session_active">VOICE ROUTED</string>
+    <string name="status_recording_meeting">RECORDING</string>
+
+    <string name="glasses_card_title">Audio Link</string>
+    <string name="glasses_rayban_detected">Ray-Ban Meta Detected</string>
+    <string name="glasses_generic_connected">Bluetooth Audio Linked</string>
+    <string name="glasses_not_connected">No Smart Glasses Linked</string>
+    <string name="glasses_permission_needed">Bluetooth Permission Needed</string>
+    <string name="glasses_bt_off">Bluetooth is Off</string>
+    <string name="action_bt_settings">Bluetooth</string>
+
+    <string name="section_trigger_mode">Hardware Trigger Input</string>
+    <string name="section_gesture_routing">Target &amp; Gesture Routing</string>
+    <string name="target_assistant_label">Default Target (Hold Action / Notification)</string>
+    <string name="target_assistant_keycode">ACTION_VOICE_COMMAND · NOTIFICATION</string>
+    <string name="target_muse_name">Muse Call</string>
+    <string name="target_muse_pkg">com.facebook.aura</string>
+    <string name="target_gemini_name">Gemini Live</string>
+    <string name="target_gemini_pkg">com.google.android.apps.bard</string>
+    <string name="target_meet_name">Google Meet</string>
+    <string name="target_meeting_notes_name">Meeting Notes</string>
+    <string name="target_status_installed">Ready</string>
+    <string name="target_status_missing">Not installed</string>
+
+    <string name="gesture_routing_header">Touchpad Gesture Bindings</string>
+    <string name="gesture_routing_hint">Single, double, triple, and hold taps only start your chosen action (None passes through to your media app). Double-swipe back on the glasses temple is the only gesture that ends active calls and recordings.</string>
+    <string name="gesture_single_tap_title">Single-Tap</string>
+    <string name="gesture_single_tap_keycode">MEDIA_PLAY_PAUSE · HEADSETHOOK</string>
+    <string name="gesture_double_tap_title">Double-Tap</string>
+    <string name="gesture_double_tap_keycode">KEYCODE_MEDIA_NEXT</string>
+    <string name="gesture_triple_tap_title">Triple-Tap</string>
+    <string name="gesture_triple_tap_keycode">KEYCODE_MEDIA_PREVIOUS</string>
+
+    <string name="section_audio_session">Call Launch &amp; Audio Routing</string>
+    <string name="section_setup_checklist">System Readiness</string>
+    <string name="section_live_telemetry">Live Trigger Telemetry</string>
+    <string name="section_account_sync">Account &amp; Cloud Sync</string>
+
+    <string name="toggle_sco_title">Force Delayed SCO Fallback</string>
+    <string name="toggle_sco_desc">Off by default so Meta Muse, Gemini Live, and Google Meet own glasses voice audio cleanly without call-conflict drops.</string>
+    <string name="toggle_wake_title">Wake Screen When Locked</string>
+    <string name="toggle_wake_desc">Turns on display and wakes lock screen before launching Muse Call, Gemini Live, or Google Meet.</string>
+    <string name="toggle_end_session_title">Trigger Again to Hang Up</string>
+    <string name="toggle_end_session_desc">Firing the glasses trigger while a live call or recording is active stops it cleanly.</string>
+    <string name="toggle_volume_swipe_end_title">2× Swipe Back to End Session</string>
+    <string name="toggle_volume_swipe_end_desc">The sole glasses gesture to end active Muse Calls, Gemini Live, Google Meet, or Meeting Notes sessions and restore volume.</string>
+    <string name="toggle_keep_music_focus_title">Keep Music Focused After Hang Up</string>
+    <string name="toggle_keep_music_focus_desc_on">On: leaves your music app in focus indefinitely after hang-up until music plays &amp; pauses again.</string>
+    <string name="toggle_keep_music_focus_desc_off">Off: yields to music for 12s after hang-up, then reclaims gesture focus (1× tap still resumes music).</string>
+    <string name="chimes_test_title">Test Glasses Audio Chimes</string>
+    <string name="chimes_test_desc">Preview the Bluetooth media chimes played on meeting start, call launch, and session end.</string>
+    <string name="chime_test_bell">Bell</string>
+    <string name="chime_test_call">Call</string>
+    <string name="chime_test_uhoh">Uh-Oh</string>
+
+    <string name="checklist_bt_title">Bluetooth Device Access</string>
+    <string name="checklist_bt_ok">Connected audio device monitoring enabled</string>
+    <string name="checklist_bt_missing">Required to detect Ray-Ban Meta glasses &amp; route SCO</string>
+    <string name="checklist_mic_title">Microphone Access (Meeting Notes)</string>
+    <string name="checklist_mic_ok">Glasses &amp; phone microphone recording enabled</string>
+    <string name="checklist_mic_missing">Required to record meetings from your glasses or phone</string>
+    <string name="checklist_notif_title">Persistent Listener Notification</string>
+    <string name="checklist_notif_ok">Foreground service notification allowed</string>
+    <string name="checklist_notif_missing">Required on Android 13+ to keep toolkit active</string>
+    <string name="checklist_battery_title">Unrestricted Background Power</string>
+    <string name="checklist_battery_ok">Battery optimization ignored for AI Glasses Toolkit</string>
+    <string name="checklist_battery_missing">Disable battery optimization to prevent background kills</string>
+    <string name="checklist_assist_title">Default Digital Assistant (Hold Action)</string>
+    <string name="checklist_assist_desc">Set AI Glasses Toolkit in Android Default Digital Assistant settings</string>
+    <string name="accessibility_service_label">AI Glasses Toolkit Auto-Tapper</string>
+    <string name="accessibility_service_description">Detects when Meta Muse, Google Gemini, or Google Meet opens after a Ray-Ban Meta glasses trigger and taps Call, Live, Join, or Leave/End Call automatically.</string>
+    <string name="media_listener_service_label">AI Glasses Toolkit Music Controller</string>
+
+    <string name="checklist_a11y_title">Accessibility Auto-Tapper</string>
+    <string name="checklist_a11y_ok">Enabled for Muse, Gemini Live &amp; Google Meet auto-tapping</string>
+    <string name="checklist_a11y_missing">Enable AI Glasses Toolkit in Accessibility &gt; Downloaded apps</string>
+
+    <string name="checklist_media_listener_title">Music Player Control Access</string>
+    <string name="checklist_media_listener_ok">Enabled for direct single-tap music resume &amp; Meet/Live call end</string>
+    <string name="checklist_media_listener_missing">Enable in Notification access for 1× tap resume &amp; instant call hang-up</string>
+
+    <string name="checklist_muse_title">Meta Muse App (com.facebook.aura)</string>
+    <string name="checklist_muse_installed">Installed and ready to launch</string>
+    <string name="checklist_muse_missing">Not detected on this device</string>
+
+    <string name="checklist_gemini_title">Google Gemini App (com.google.android.apps.bard)</string>
+    <string name="checklist_gemini_installed">Installed and ready for Gemini Live</string>
+    <string name="checklist_gemini_missing">Optional · falls back to Android Voice Command</string>
+
+    <string name="checklist_meet_title">Google Meet App</string>
+    <string name="checklist_meet_installed">Installed and ready for hands-free join &amp; leave</string>
+    <string name="checklist_meet_missing">Optional · install Google Meet to launch &amp; control meetings</string>
+
+    <string name="checklist_teams_title">Microsoft Teams App</string>
+    <string name="checklist_teams_installed">Installed and ready for dual-stream call recording</string>
+    <string name="checklist_teams_missing">Optional · install Microsoft Teams to record Teams calls</string>
+
+    <string name="action_grant">Grant</string>
+    <string name="action_configure">Open</string>
+    <string name="action_test_muse">Test Muse Call</string>
+    <string name="action_test_gemini">Test Gemini Live</string>
+    <string name="action_test_meet">Test Google Meet</string>
+    <string name="action_record_meeting">Record Meeting</string>
+    <string name="action_stop_meeting">Stop &amp; Summarize</string>
+    <string name="action_end_audio">End Audio Route</string>
+    <string name="action_clear_logs">Clear</string>
+    <string name="empty_log_message">No hardware events captured yet. Trigger a mapped glasses gesture or use a quick action above.</string>
+    <string name="muse_not_installed_toast">Meta Muse (com.facebook.aura) is not installed on this device. Trigger &amp; audio pipeline verified.</string>
+    <string name="gemini_not_installed_toast">Google Gemini (com.google.android.apps.bard) is not installed on this device. Trigger &amp; audio pipeline verified.</string>
+    <string name="meet_not_installed_toast">Google Meet is not installed on this device. Trigger &amp; audio pipeline verified.</string>
+
+    <string name="section_lock_screen">Hands-Free Lock Screen</string>
+    <string name="toggle_auto_unlock_title">Auto-Unlock &amp; Re-Lock from Lock Screen</string>
+    <string name="toggle_auto_unlock_desc">Wakes display, swipes up, enters your encrypted PIN, starts Muse or Gemini Live, and re-locks 1.5s later.</string>
+    <string name="pin_field_label">Device Unlock PIN</string>
+    <string name="pin_field_placeholder">Enter 4–16 digit PIN</string>
+    <string name="pin_save_action">Save PIN</string>
+    <string name="pin_clear_action">Clear PIN</string>
+    <string name="pin_saved_status">%1$d-digit PIN stored with AES-256 encryption</string>
+    <string name="pin_missing_status">Save your device PIN to enable lock-screen unlock</string>
+    <string name="toggle_auto_confirm_title">Auto-confirm PIN (no Enter key)</string>
+    <string name="toggle_auto_confirm_desc">Enable for 6-digit PINs where Android unlocks immediately after the final digit.</string>
+    <string name="pin_security_note">Stored locally via EncryptedSharedPreferences. Never logged or stored in plain text, and scrubbed from memory right after unlock.</string>
+    <string name="pin_saved_notice">Device PIN encrypted and saved locally.</string>
+    <string name="pin_save_failed_notice">Could not save PIN to encrypted storage. Please try again.</string>
+    <string name="pin_cleared_notice">Saved PIN removed from encrypted storage.</string>
+
+    <string name="auth_title">AI Glasses Toolkit</string>
+    <string name="auth_subtitle">Control Meta Muse, Gemini Live, and hands-free AI Meeting Notes from your Ray-Ban Meta glasses without competing audio sessions.</string>
+    <string name="auth_feature_bridge">Unified Bluetooth AVRCP &amp; voice routing for Muse Call and Gemini Live</string>
+    <string name="auth_feature_meetings">Hands-free glasses microphone recording with Gemini transcription &amp; action items</string>
+    <string name="auth_feature_sync">Private cloud-synced Meeting Notes tied to your Google account</string>
+    <string name="auth_sign_in_button">Sign in with Google</string>
+    <string name="auth_sign_out_button">Sign Out</string>
+    <string name="auth_signed_in_as">Signed in with Google</string>
+
+    <string name="meetings_studio_title">Hands-Free Meeting Recorder</string>
+    <string name="meetings_studio_hint">Choose Microsoft Teams, Google Meet, or In-Person below. Stopping automatically transcribes and summarizes with Gemini.</string>
+    <string name="meetings_mode_label">Recording Mode</string>
+    <string name="meetings_mode_teams_short">Teams</string>
+    <string name="meetings_mode_meet_short">Meet</string>
+    <string name="meetings_mode_in_person_short">In-Person</string>
+    <string name="meetings_mode_teams_title">Microsoft Teams (Both Sides)</string>
+    <string name="meetings_mode_teams_desc">Captures incoming Teams call audio via AudioPlaybackCapture mixed with your Ray-Ban Meta glasses Bluetooth SCO mic.</string>
+    <string name="meetings_mode_meet_title">Google Meet (Both Sides)</string>
+    <string name="meetings_mode_meet_desc">Captures incoming Google Meet call audio via AudioPlaybackCapture mixed with your Ray-Ban Meta glasses Bluetooth SCO mic.</string>
+    <string name="meetings_mode_in_person_title">In-Person (Glasses Mic Only)</string>
+    <string name="meetings_mode_in_person_desc">Captures only your Ray-Ban Meta glasses Bluetooth SCO microphone for live in-room conversations.</string>
+    <string name="meetings_record_teams">Record Teams Call</string>
+    <string name="meetings_record_meet">Record Google Meet</string>
+    <string name="meetings_record_in_person">Record In-Person</string>
+    <string name="meetings_open_teams">Open Teams</string>
+    <string name="meetings_open_meet">Open Meet</string>
+    <string name="preflight_teams_title">Microsoft Teams Preflight Readiness</string>
+    <string name="preflight_meet_title">Google Meet Preflight Readiness</string>
+    <string name="preflight_badge_connected">CALL CONNECTED</string>
+    <string name="preflight_badge_capturing">CAPTURING</string>
+    <string name="preflight_badge_progress">%1$d/%2$d READY</string>
+    <string name="preflight_check_teams_call">Microsoft Teams Call Link</string>
+    <string name="preflight_check_meet_call">Google Meet Call Link</string>
+    <string name="preflight_check_teams_app">Microsoft Teams App</string>
+    <string name="preflight_check_meet_app">Google Meet App</string>
+    <string name="preflight_check_glasses_mic">Ray-Ban Meta Glasses Mic (BT SCO)</string>
+    <string name="preflight_check_dual_stream">Dual-Stream Audio Capture</string>
+    <string name="preflight_action_enable">Enable</string>
+    <string name="preflight_how_it_works_title">How to record %1$s calls</string>
+    <string name="preflight_how_it_works_steps">1. Join your %1$s call with your glasses connected.\n2. Confirm the Call Link check turns green above.\n3. Tap Record below and accept Android\u2019s prompt to record both sides.</string>
+    <string name="preflight_audio_only_note">Audio only: Android uses its \"Share screen\" dialog to unlock internal call audio capture. No screen video is ever recorded.</string>
+    <string name="cd_refresh_preflight">Refresh preflight readiness</string>
+    <string name="meetings_quick_note_button">Summarize Text Note</string>
+    <string name="meetings_discard_button">Discard</string>
+    <string name="meetings_retry_button">Retry AI Summary</string>
+    <string name="meetings_search_placeholder">Search meeting notes, summaries, or transcripts…</string>
+    <string name="meetings_empty_title">No Meeting Notes Yet</string>
+    <string name="meetings_empty_body">Tap Record above or map a smart glasses gesture to Meeting Notes in Settings to capture hands-free summaries.</string>
+    <string name="meetings_section_summary">Executive Summary</string>
+    <string name="meetings_section_key_points">Key Points</string>
+    <string name="meetings_section_action_items">Action Items</string>
+    <string name="meetings_section_transcript">Full Transcript</string>
+    <string name="meetings_action_share">Share</string>
+    <string name="meetings_action_rename">Rename</string>
+    <string name="meetings_action_delete">Delete</string>
+
+    <string name="cd_toggle_pin_visibility">Toggle PIN visibility</string>
+    <string name="cd_app_logo">AI Glasses Toolkit emblem</string>
+    <string name="cd_glasses_icon">Smart glasses audio status</string>
+    <string name="cd_refresh_bt">Refresh Bluetooth audio status</string>
+    <string name="cd_expand_section">Expand section</string>
+    <string name="cd_collapse_section">Collapse section</string>
+    <string name="cd_back">Navigate back</string>
+</resources>
