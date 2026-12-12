@@ -22,6 +22,7 @@ import com.example.bridge.MuseTriggerController
 import com.example.bridge.MuseTriggerService
 import com.example.bridge.ScoAudioState
 import com.example.bridge.ToolkitSoundEffects
+import com.example.bridge.ToolkitVoiceInteractionService
 import com.example.bridge.TriggerSource
 import com.example.bridge.VoipCallDetectionState
 import com.example.data.GestureAction
@@ -47,6 +48,7 @@ data class SystemReadinessState(
     val isBatteryOptimizationIgnored: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
     val isMediaListenerEnabled: Boolean = false,
+    val isDefaultAssistantEnabled: Boolean = false,
     val isMuseInstalled: Boolean = false,
     val isGeminiInstalled: Boolean = false,
     val isGoogleMeetInstalled: Boolean = false,
@@ -241,12 +243,6 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun setSingleTapAction(action: GestureAction) {
-        viewModelScope.launch {
-            preferences.setSingleTapAction(action)
-        }
-    }
-
     fun setDoubleTapAction(action: GestureAction) {
         viewModelScope.launch {
             preferences.setDoubleTapAction(action)
@@ -256,6 +252,34 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
     fun setTripleTapAction(action: GestureAction) {
         viewModelScope.launch {
             preferences.setTripleTapAction(action)
+        }
+    }
+
+    fun setDoubleDoubleTapAction(action: GestureAction) {
+        viewModelScope.launch {
+            preferences.setDoubleDoubleTapAction(action)
+        }
+    }
+
+    fun setDoubleDoubleTapDebounceMs(debounceMs: Int) {
+        viewModelScope.launch {
+            preferences.setDoubleDoubleTapDebounceMs(debounceMs)
+        }
+    }
+
+    fun setKeywordRelayAction(action: GestureAction) {
+        viewModelScope.launch {
+            preferences.setKeywordRelayAction(action)
+        }
+    }
+
+    fun setKeywordRelayPhrase(phrase: String) {
+        val cleaned = phrase.trim().ifEmpty { MuseBridgeSettings.DEFAULT_KEYWORD_RELAY_PHRASE }
+        viewModelScope.launch {
+            preferences.setKeywordRelayPhrase(cleaned)
+            BridgeRuntimeState.emitNotice(
+                appContext.getString(R.string.gesture_keyword_phrase_saved_notice, cleaned)
+            )
         }
     }
 
@@ -360,12 +384,32 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    fun testMeetingStartBellChime() {
-        ToolkitSoundEffects.playMeetingStartBell(appContext)
+    fun testActionSound(action: GestureAction) {
+        if (action == GestureAction.NONE) {
+            BridgeRuntimeState.emitNotice("Assign an action to this slot to preview its confirmation cue.")
+            return
+        }
+        ToolkitSoundEffects.playPreviewForAction(appContext, action)
     }
 
-    fun testCallInitiatedChime() {
-        ToolkitSoundEffects.playCallInitiatedChime(appContext)
+    fun testDirectorActionChime() {
+        ToolkitSoundEffects.playMeetingStartAction(appContext)
+    }
+
+    fun testMuseChorusChime() {
+        ToolkitSoundEffects.playMuseCallChime(
+            context = appContext,
+            waitForVoiceRoute = false,
+            initialDelayMs = 0L
+        )
+    }
+
+    fun testGeminiChorusChime() {
+        ToolkitSoundEffects.playGeminiCallChime(
+            context = appContext,
+            waitForVoiceRoute = false,
+            initialDelayMs = 0L
+        )
     }
 
     fun testSessionEndedUhOhChime() {
@@ -406,6 +450,7 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
         val accessibilityEnabled = MuseCallAccessibilityService.isEnabledInSystemSettings(appContext)
         val mediaListenerEnabled = MuseMediaListenerService.isEnabled(appContext)
+        val defaultAssistantEnabled = ToolkitVoiceInteractionService.isDefaultAssistant(appContext)
         val museInstalled = MuseTriggerController.isMuseAppInstalled(appContext)
         val geminiInstalled = MuseTriggerController.isGeminiAppInstalled(appContext)
         val meetInstalled = MuseTriggerController.isGoogleMeetAppInstalled(appContext)
@@ -419,6 +464,7 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
             isBatteryOptimizationIgnored = batteryIgnored,
             isAccessibilityEnabled = accessibilityEnabled,
             isMediaListenerEnabled = mediaListenerEnabled,
+            isDefaultAssistantEnabled = defaultAssistantEnabled,
             isMuseInstalled = museInstalled,
             isGeminiInstalled = geminiInstalled,
             isGoogleMeetInstalled = meetInstalled,

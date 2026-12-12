@@ -1,41 +1,81 @@
 package com.example.bridge
 
+import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.TextUtils
+import com.example.data.MuseBridgePreferences
+import com.example.data.MuseBridgeSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /**
- * Lightweight NotificationListenerService used to query Android's MediaSessionManager
- * active media controllers and detect active ongoing call notifications from
- * Microsoft Teams, Google Meet, and Gemini Live for live VoIP preflight readiness
- * and clean call hang-up.
+ * Lightweight NotificationListenerService used to:
+ * 1. Inspect incoming messaging notifications (WhatsApp, Google Messages, Messenger, etc.)
+ *    for the user's configured Press-and-Hold Meta AI Custom Prompt Relay keyword phrase
+ *    (default: "TRIGGER_GEMINI"), dismiss the notification cleanly, and fire the mapped action.
+ * 2. Query Android's MediaSessionManager active media controllers and detect ongoing call
+ *    notifications from Microsoft Teams, Google Meet, and Gemini Live for VoIP preflight readiness.
  */
 class MuseMediaListenerService : NotificationListenerService() {
+
+    private var listenerScope: CoroutineScope? = null
+    private var settingsCollectorJob: Job? = null
+
+    @Volatile
+    private var latestSettings: MuseBridgeSettings = MuseBridgeSettings()
+
+    @Volatile
+    private var lastKeywordRelayFiredAtMs: Long = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        startSettingsObservation()
+    }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
         instanceRef = java.lang.ref.WeakReference(this)
+        startSettingsObservation()
         refreshTrackedMusicPackage(applicationContext)
         refreshVoipCallDetection()
     }
 
     override fun onListenerDisconnected() {
+        stopSettingsObservation()
         isConnected = false
         instanceRef = java.lang.ref.WeakReference(null)
         BridgeRuntimeState.updateVoipCallDetection(VoipCallDetectionState())
         super.onListenerDisconnected()
     }
 
+    override fun onDestroy() {
+        stopSettingsObservation()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
-        val pkg = sbn?.packageName ?: return
+        val notificationSbn = sbn ?: return
+        val pkg = notificationSbn.packageName ?: return
+
+        inspectNotificationForKeywordRelay(notificationSbn)
+
         if (BridgeRuntimeState.isTeamsPackage(pkg) || BridgeRuntimeState.isGoogleMeetPackage(pkg)) {
             refreshVoipCallDetection()
         }
@@ -52,7 +92,151 @@ class MuseMediaListenerService : NotificationListenerService() {
         }
     }
 
+    private fun startSettingsObservation() {
+        if (settingsCollectorJob?.isActive == true) return
+        stopSettingsObservation()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        listenerScope = scope
+        val prefs = MuseBridgePreferences(applicationContext)
+        settingsCollectorJob = scope.launch {
+            prefs.settingsFlow.collectLatest { settings ->
+                latestSettings = settings
+            }
+        }
+    }
+
+    private fun stopSettingsObservation() {
+        settingsCollectorJob?.cancel()
+        settingsCollectorJob = null
+        listenerScope?.cancel()
+        listenerScope = null
+    }
+
+    private fun inspectNotificationForKeywordRelay(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        if (pkg == applicationContext.packageName ||
+            pkg == "android" ||
+            pkg == "com.android.systemui"
+        ) {
+            return
+        }
+
+        val notif = sbn.notification ?: return
+        val isOngoing = sbn.isOngoing || (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isMetaAiPackage = pkg == "com.facebook.stella" ||
+            pkg == "com.facebook.stella_debug" ||
+            pkg == "com.meta.ai"
+        if (isOngoing && !isMetaAiPackage) return
+
+        val settings = latestSettings
+        val rawKeyword = settings.keywordRelayPhrase.trim()
+        if (rawKeyword.isEmpty()) return
+
+        val target = settings.keywordRelayAction.toTargetAssistant() ?: return
+
+        val extras = notif.extras
+        val searchableText = extractSearchableNotificationText(notif, extras)
+        if (searchableText.isBlank()) return
+
+        if (!matchesTriggerKeyword(searchableText, rawKeyword)) return
+
+        // Immediately dismiss non-ongoing trigger notifications so they do not clutter the phone.
+        if (!isOngoing) {
+            runCatching { cancelNotification(sbn.key) }
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastKeywordRelayFiredAtMs < KEYWORD_RELAY_DEDUP_MS) {
+            return
+        }
+        lastKeywordRelayFiredAtMs = now
+
+        val appLabel = resolveAppLabel(applicationContext, pkg)
+        BridgeRuntimeState.addLog(
+            title = "Tap & Hold Relay Fired",
+            detail = "\"$rawKeyword\" matched in $appLabel → ${target.displayName} (dismissed)",
+            severity = LogSeverity.SUCCESS
+        )
+
+        MuseTriggerController.handleTrigger(
+            context = applicationContext,
+            source = TriggerSource.NOTIFICATION_KEYWORD_RELAY,
+            settings = settings,
+            targetAssistant = target
+        )
+    }
+
+    /**
+     * Matches exact keyword OR voice-dictated variants where underscores/hyphens/punctuation
+     * are spoken as spaces (e.g., "TRIGGER_GEMINI" matches "Trigger Gemini", "trigger-gemini",
+     * or "TRIGGER_GEMINI").
+     */
+    private fun matchesTriggerKeyword(notificationText: String, configuredKeyword: String): Boolean {
+        if (notificationText.contains(configuredKeyword, ignoreCase = true)) {
+            return true
+        }
+        val normText = normalizeForKeywordMatch(notificationText)
+        val normKeyword = normalizeForKeywordMatch(configuredKeyword)
+        if (normKeyword.isEmpty() || normText.isEmpty()) return false
+        if (normText.contains(normKeyword)) return true
+
+        val compactText = normText.replace(" ", "")
+        val compactKeyword = normKeyword.replace(" ", "")
+        return compactKeyword.length >= 6 && compactText.contains(compactKeyword)
+    }
+
+    private fun normalizeForKeywordMatch(input: String): String {
+        val sb = StringBuilder(input.length)
+        var lastWasSpace = true
+        for (ch in input) {
+            if (ch.isLetterOrDigit()) {
+                sb.append(ch.lowercaseChar())
+                lastWasSpace = false
+            } else if (!lastWasSpace) {
+                sb.append(' ')
+                lastWasSpace = true
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun extractSearchableNotificationText(notif: Notification, extras: Bundle?): String {
+        val parts = ArrayList<String>(10)
+        notif.tickerText?.toString()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        if (extras != null) {
+            listOf(
+                Notification.EXTRA_TITLE,
+                Notification.EXTRA_TITLE_BIG,
+                Notification.EXTRA_TEXT,
+                Notification.EXTRA_BIG_TEXT,
+                Notification.EXTRA_SUB_TEXT,
+                Notification.EXTRA_SUMMARY_TEXT,
+                Notification.EXTRA_CONVERSATION_TITLE
+            ).forEach { key ->
+                extras.getCharSequence(key)?.toString()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            }
+
+            val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            textLines?.forEach { line ->
+                line?.toString()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                @Suppress("DEPRECATION")
+                val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                messages?.forEach { item ->
+                    val bundle = item as? Bundle ?: return@forEach
+                    bundle.getCharSequence("text")?.toString()?.takeIf { it.isNotBlank() }?.let {
+                        parts.add(it)
+                    }
+                }
+            }
+        }
+        return parts.joinToString(" ")
+    }
+
     companion object {
+        private const val KEYWORD_RELAY_DEDUP_MS = 2_500L
         @Volatile
         private var isConnected: Boolean = false
 

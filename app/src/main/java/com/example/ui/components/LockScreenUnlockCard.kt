@@ -71,16 +71,18 @@ fun LockScreenUnlockCard(
         else -> "NEEDS PIN"
     }
 
-    val badgeColor = when {
-        !settings.autoUnlockAndRelock -> colorScheme.onSurfaceVariant
-        hasSavedPin -> colorScheme.primary
-        else -> ColorTokens.WarningAccent
+    val isFullyConfigured = settings.autoUnlockAndRelock && hasSavedPin
+
+    val badgeColor = if (isFullyConfigured) {
+        colorScheme.primary
+    } else {
+        ColorTokens.WarningAccent
     }
 
-    val badgeContainerColor = when {
-        !settings.autoUnlockAndRelock -> colorScheme.surface
-        hasSavedPin -> colorScheme.primaryContainer
-        else -> ColorTokens.WarningSurface
+    val badgeContainerColor = if (isFullyConfigured) {
+        colorScheme.primaryContainer
+    } else {
+        ColorTokens.WarningSurface
     }
 
     CollapsibleSectionCard(

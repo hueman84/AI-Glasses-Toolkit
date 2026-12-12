@@ -27,6 +27,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -74,6 +75,8 @@ class MuseTriggerService : Service() {
     private var reclaimFocusJob: Job? = null
     private var externalMusicWatcherJob: Job? = null
     private var postCallMusicWatcherJob: Job? = null
+    private var pendingDoubleTapJob: Job? = null
+    private var lastMediaNextPressAtMs: Long = 0L
     private var heldMediaFocusRequest: AudioFocusRequest? = null
     @Volatile
     private var hasHeldMediaFocus: Boolean = false
@@ -234,12 +237,14 @@ class MuseTriggerService : Service() {
         createNotificationChannel()
         setupMediaSession()
         registerInCallAudioMonitors()
+        ToolkitSoundEffects.warmUpVocalCues(applicationContext)
 
         serviceScope.launch {
             preferences.settingsFlow.collectLatest { settings ->
-                val gesturesChanged = settings.singleTapAction != currentSettings.singleTapAction ||
-                    settings.doubleTapAction != currentSettings.doubleTapAction ||
-                    settings.tripleTapAction != currentSettings.tripleTapAction
+                val gesturesChanged = settings.doubleTapAction != currentSettings.doubleTapAction ||
+                    settings.tripleTapAction != currentSettings.tripleTapAction ||
+                    settings.doubleDoubleTapAction != currentSettings.doubleDoubleTapAction ||
+                    settings.doubleDoubleTapDebounceMs != currentSettings.doubleDoubleTapDebounceMs
                 currentSettings = settings
                 updateMediaSessionMetadata(settings)
                 if (gesturesChanged) {
@@ -372,6 +377,8 @@ class MuseTriggerService : Service() {
         if (instance === this) {
             instance = null
         }
+        pendingDoubleTapJob?.cancel()
+        pendingDoubleTapJob = null
         abandonHeldMediaFocus()
         unregisterInCallAudioMonitors()
         BridgeRuntimeState.setServiceRunning(false)
@@ -467,42 +474,67 @@ class MuseTriggerService : Service() {
                 } else {
                     @Suppress("DEPRECATION")
                     mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                } ?: return false
+
+                val isLongPress = keyEvent.isLongPress ||
+                    (keyEvent.flags and KeyEvent.FLAG_LONG_PRESS) != 0
+
+                // Capture explicit long-press hold on HEADSETHOOK or PLAY_PAUSE for Slot 4,
+                // while leaving short Single-Tap Play/Pause completely unconsumed for phone media.
+                when (keyEvent.keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY,
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> return false
+
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (isLongPress) {
+                            return handleHoldAssistKeyImmediate()
+                        }
+                        return false
+                    }
+
+                    KeyEvent.KEYCODE_HEADSETHOOK -> {
+                        if (isLongPress || (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount > 0)) {
+                            return handleHoldAssistKeyImmediate()
+                        }
+                        return false
+                    }
                 }
 
-                if (keyEvent == null || keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0) {
-                    return super.onMediaButtonEvent(mediaButtonIntent)
+                if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0) {
+                    return keyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                        keyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 }
 
-                val handled = dispatchKeyCode(keyEvent.keyCode)
-                return if (handled) true else super.onMediaButtonEvent(mediaButtonIntent)
+                return when (keyEvent.keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> handleMediaNextWithComboDebounce()
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> handleMediaPreviousImmediate()
+                    KeyEvent.KEYCODE_ASSIST,
+                    KeyEvent.KEYCODE_VOICE_ASSIST,
+                    KeyEvent.KEYCODE_SEARCH -> handleHoldAssistKeyImmediate()
+                    else -> {
+                        val handled = dispatchKeyCode(keyEvent.keyCode)
+                        if (!handled) {
+                            BridgeRuntimeState.addLog(
+                                title = "Observed Media Key",
+                                detail = "${KeyEvent.keyCodeToString(keyEvent.keyCode)} (flags=${keyEvent.flags})",
+                                severity = LogSeverity.INFO
+                            )
+                        }
+                        handled
+                    }
+                }
             }
 
             override fun onPlay() {
-                val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
-                if (singleTarget != null) {
-                    dispatchDedupedTransportTrigger(TriggerSource.SINGLE_TAP_PLAY_PAUSE, singleTarget)
-                } else if (isActiveMuseCall()) {
-                    BridgeRuntimeState.addLog(
-                        title = "In-Call Media Callback",
-                        detail = "Received onPlay() during active session",
-                        severity = LogSeverity.INFO
-                    )
-                } else {
+                // Single-tap Play/Pause is intentionally left unconsumed for phone media playback.
+                if (!isActiveMuseCall()) {
                     passThroughPlayToExternalMusic()
                 }
             }
 
             override fun onPause() {
-                val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
-                if (singleTarget != null) {
-                    dispatchDedupedTransportTrigger(TriggerSource.SINGLE_TAP_PLAY_PAUSE, singleTarget)
-                } else if (isActiveMuseCall()) {
-                    BridgeRuntimeState.addLog(
-                        title = "In-Call Media Callback",
-                        detail = "Received onPause() during active session",
-                        severity = LogSeverity.INFO
-                    )
-                } else {
+                // Single-tap Play/Pause is intentionally left unconsumed for phone media playback.
+                if (!isActiveMuseCall()) {
                     passThroughPlayToExternalMusic()
                 }
             }
@@ -518,29 +550,19 @@ class MuseTriggerService : Service() {
             }
 
             override fun onSkipToNext() {
-                val doubleTarget = currentSettings.doubleTapAction.toTargetAssistant()
-                if (doubleTarget != null) {
-                    dispatchDedupedTransportTrigger(TriggerSource.DOUBLE_TAP_NEXT, doubleTarget)
-                } else if (isActiveMuseCall()) {
-                    BridgeRuntimeState.addLog(
-                        title = "In-Call Media Callback",
-                        detail = "Received onSkipToNext() during active call",
-                        severity = LogSeverity.INFO
-                    )
-                }
+                handleMediaNextWithComboDebounce()
             }
 
             override fun onSkipToPrevious() {
-                val tripleTarget = currentSettings.tripleTapAction.toTargetAssistant()
-                if (tripleTarget != null) {
-                    dispatchDedupedTransportTrigger(TriggerSource.TRIPLE_TAP_PREV, tripleTarget)
-                } else if (isActiveMuseCall()) {
-                    BridgeRuntimeState.addLog(
-                        title = "In-Call Media Callback",
-                        detail = "Received onSkipToPrevious() during active call",
-                        severity = LogSeverity.INFO
-                    )
-                }
+                handleMediaPreviousImmediate()
+            }
+
+            override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                handleHoldAssistKeyImmediate()
+            }
+
+            override fun onPrepareFromSearch(query: String?, extras: Bundle?) {
+                handleHoldAssistKeyImmediate()
             }
         })
 
@@ -552,18 +574,11 @@ class MuseTriggerService : Service() {
     }
 
     private fun buildPlaybackState(state: Int): PlaybackState {
-        var actions = PlaybackState.ACTION_SKIP_TO_NEXT or
+        // Advertise only Skip Next (Double-Tap / 2x2 Combo), Skip Previous (Triple-Tap), and Stop.
+        // Play and Play/Pause are deliberately omitted so Single-Tap stays unconsumed for media apps.
+        val actions = PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_STOP
-        // Advertise Play/Pause when single-tap is mapped OR when direct music pass-through is enabled
-        if (currentSettings.singleTapAction != GestureAction.NONE ||
-            MuseMediaListenerService.isEnabled(applicationContext)
-        ) {
-            actions = actions or
-                PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE
-        }
         return PlaybackState.Builder()
             .setActions(actions)
             .setState(state, 0L, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
@@ -619,10 +634,18 @@ class MuseTriggerService : Service() {
             return true
         }
         if (MuseMediaListenerService.isGeminiLiveNotificationActive()) {
+            val currentTarget = BridgeRuntimeState.activeCallTarget.value
             if (!BridgeRuntimeState.isCallSessionActive.value ||
-                BridgeRuntimeState.activeCallTarget.value != TargetAssistant.GEMINI_LIVE
+                currentTarget?.isGeminiLiveFamily != true
             ) {
-                BridgeRuntimeState.setCallSessionActive(true, TargetAssistant.GEMINI_LIVE)
+                BridgeRuntimeState.setCallSessionActive(
+                    true,
+                    if (currentTarget == TargetAssistant.GEMINI_LIVE_CAMERA) {
+                        TargetAssistant.GEMINI_LIVE_CAMERA
+                    } else {
+                        TargetAssistant.GEMINI_LIVE
+                    }
+                )
             }
             return true
         }
@@ -659,7 +682,8 @@ class MuseTriggerService : Service() {
         if (!isLocked) {
             val isBackOnIdleChat = when (activeTarget) {
                 TargetAssistant.MUSE -> a11y?.isChatScreenStartCallVisible() == true
-                TargetAssistant.GEMINI_LIVE -> a11y?.isGeminiChatScreenIdleVisible() == true
+                TargetAssistant.GEMINI_LIVE,
+                TargetAssistant.GEMINI_LIVE_CAMERA -> a11y?.isGeminiChatScreenIdleVisible() == true
                 TargetAssistant.GOOGLE_MEET -> a11y?.isGoogleMeetHomeScreenIdleVisible() == true
                 TargetAssistant.MEETING_NOTES -> false
             }
@@ -674,7 +698,7 @@ class MuseTriggerService : Service() {
         val voipAudioActive = BluetoothGlassesMonitor.isVoiceAudioMode(audioManager) ||
             BluetoothGlassesMonitor.isScoAudioActive(audioManager)
 
-        if (activeTarget == TargetAssistant.GEMINI_LIVE) {
+        if (activeTarget.isGeminiLiveFamily) {
             // Gemini Live frequently uses assistant/media playback or mic capture with MODE_NORMAL
             // rather than VoIP MODE_IN_COMMUNICATION/SCO, so check recording & Gemini window too.
             val recordingActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -881,6 +905,8 @@ class MuseTriggerService : Service() {
             postCallMusicWatcherJob = null
             reclaimFocusJob?.cancel()
             reclaimFocusJob = null
+            pendingDoubleTapJob?.cancel()
+            pendingDoubleTapJob = null
             resetPendingVolumeSwipe()
             seedBaselineStreamVolumes()
             abandonHeldMediaFocus()
@@ -1369,7 +1395,7 @@ class MuseTriggerService : Service() {
                         )
                     }
                 }
-                if (callActive && activeTarget == TargetAssistant.GEMINI_LIVE && streamType != AudioManager.STREAM_MUSIC) {
+                if (callActive && activeTarget.isGeminiLiveFamily && streamType != AudioManager.STREAM_MUSIC) {
                     runCatching {
                         preSwipeVolumes.putIfAbsent(
                             AudioManager.STREAM_MUSIC,
@@ -1522,13 +1548,142 @@ class MuseTriggerService : Service() {
         }
     }
 
+    /**
+     * Slot 1 (Double-Tap) & Slot 3 (Double-Double-Tap Combo) handler for KEYCODE_MEDIA_NEXT.
+     * - First KEYCODE_MEDIA_NEXT schedules the Double-Tap action after the configured debounce window
+     *   (600ms–2000ms, default 1350ms to fit Ray-Ban Meta's AVRCP double-tap recognition gap).
+     * - If a second KEYCODE_MEDIA_NEXT arrives before the debounce timer expires, the pending Double-Tap
+     *   job is cancelled and the Double-Double-Tap combo action fires immediately.
+     */
+    private fun handleMediaNextWithComboDebounce(): Boolean {
+        val doubleTarget = currentSettings.doubleTapAction.toTargetAssistant()
+        val comboTarget = currentSettings.doubleDoubleTapAction.toTargetAssistant()
+        if (doubleTarget == null && comboTarget == null) {
+            return false
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val deltaSincePrevMs = if (lastMediaNextPressAtMs > 0L) now - lastMediaNextPressAtMs else Long.MAX_VALUE
+        if (deltaSincePrevMs < MEDIA_NEXT_DUPLICATE_GUARD_MS) {
+            return true
+        }
+        lastMediaNextPressAtMs = now
+        lastRawKeyHandledMs = now
+
+        // If no combo is mapped, execute Double-Tap with zero extra delay.
+        if (comboTarget == null) {
+            pendingDoubleTapJob?.cancel()
+            pendingDoubleTapJob = null
+            if (doubleTarget != null) {
+                MuseTriggerController.handleTrigger(
+                    context = applicationContext,
+                    source = TriggerSource.DOUBLE_TAP_NEXT,
+                    settings = currentSettings,
+                    targetAssistant = doubleTarget
+                )
+            }
+            return true
+        }
+
+        // Second KEYCODE_MEDIA_NEXT within debounce window -> cancel Double-Tap & fire Combo immediately!
+        val activePendingJob = pendingDoubleTapJob
+        if (activePendingJob != null && activePendingJob.isActive) {
+            activePendingJob.cancel()
+            pendingDoubleTapJob = null
+            BridgeRuntimeState.addLog(
+                title = "2×2 Tap Combo Fired (+${deltaSincePrevMs}ms)",
+                detail = "Cancelled Double-Tap → launching ${comboTarget.displayName}",
+                severity = LogSeverity.SUCCESS
+            )
+            MuseTriggerController.handleTrigger(
+                context = applicationContext,
+                source = TriggerSource.DOUBLE_DOUBLE_TAP_NEXT,
+                settings = currentSettings,
+                targetAssistant = comboTarget
+            )
+            return true
+        }
+
+        val debounceMs = currentSettings.doubleDoubleTapDebounceMs.coerceIn(
+            MuseBridgeSettings.MIN_COMBO_DEBOUNCE_MS,
+            MuseBridgeSettings.MAX_COMBO_DEBOUNCE_MS
+        ).toLong()
+
+        val gapHint = if (deltaSincePrevMs in 200L..4_500L) {
+            " (+${deltaSincePrevMs}ms after last 2× tap — raise Combo Window if aiming for 2×2)"
+        } else {
+            ""
+        }
+        BridgeRuntimeState.addLog(
+            title = "Double-Tap Armed (${debounceMs}ms)",
+            detail = "Waiting for optional 2nd 2× tap (${comboTarget.displayName})$gapHint",
+            severity = LogSeverity.INFO
+        )
+
+        pendingDoubleTapJob = serviceScope.launch {
+            delay(debounceMs)
+            pendingDoubleTapJob = null
+            val targetAfterDelay = currentSettings.doubleTapAction.toTargetAssistant()
+            if (targetAfterDelay != null) {
+                MuseTriggerController.handleTrigger(
+                    context = applicationContext,
+                    source = TriggerSource.DOUBLE_TAP_NEXT,
+                    settings = currentSettings,
+                    targetAssistant = targetAfterDelay
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * Slot 2 (Triple-Tap) handler for KEYCODE_MEDIA_PREVIOUS — fires immediately with zero delay.
+     */
+    private fun handleMediaPreviousImmediate(): Boolean {
+        val tripleTarget = currentSettings.tripleTapAction.toTargetAssistant() ?: return false
+        pendingDoubleTapJob?.cancel()
+        pendingDoubleTapJob = null
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRawKeyHandledMs < 220L) {
+            return true
+        }
+        lastRawKeyHandledMs = now
+        MuseTriggerController.handleTrigger(
+            context = applicationContext,
+            source = TriggerSource.TRIPLE_TAP_PREV,
+            settings = currentSettings,
+            targetAssistant = tripleTarget
+        )
+        return true
+    }
+
+    /**
+     * Slot 4 (Tap & Hold) hardware assist key handler (KEYCODE_ASSIST / KEYCODE_VOICE_ASSIST).
+     */
+    private fun handleHoldAssistKeyImmediate(): Boolean {
+        val holdTarget = currentSettings.keywordRelayAction.toTargetAssistant() ?: return false
+        pendingDoubleTapJob?.cancel()
+        pendingDoubleTapJob = null
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRawKeyHandledMs < 300L) {
+            return true
+        }
+        lastRawKeyHandledMs = now
+        MuseTriggerController.handleTrigger(
+            context = applicationContext,
+            source = TriggerSource.VOICE_ASSIST_INTENT,
+            settings = currentSettings,
+            targetAssistant = holdTarget
+        )
+        return true
+    }
+
     private fun dispatchKeyCode(keyCode: Int): Boolean {
         val isCallActive = isActiveMuseCall()
 
-        var matchedSource: TriggerSource? = null
-        var matchedTarget: TargetAssistant? = null
-
-        when (keyCode) {
+        return when (keyCode) {
             KeyEvent.KEYCODE_ENDCALL,
             KeyEvent.KEYCODE_MEDIA_STOP,
             KeyEvent.KEYCODE_CALL -> {
@@ -1539,85 +1694,34 @@ class MuseTriggerService : Service() {
                         severity = LogSeverity.INFO
                     )
                 }
-                return false
+                false
             }
 
-            KeyEvent.KEYCODE_HEADSETHOOK -> {
-                if (isCallActive) {
-                    BridgeRuntimeState.addLog(
-                        title = "In-Call Key Ignored",
-                        detail = "KEYCODE_HEADSETHOOK · double-swipe back to end session",
-                        severity = LogSeverity.INFO
-                    )
-                    return false
-                } else {
-                    val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
-                    if (singleTarget != null) {
-                        matchedSource = TriggerSource.SINGLE_TAP_PLAY_PAUSE
-                        matchedTarget = singleTarget
-                    } else {
-                        return false
-                    }
-                }
-            }
-
+            // Leave Single-Tap Play/Pause unconsumed so general phone media playback keeps working.
+            KeyEvent.KEYCODE_HEADSETHOOK,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
-                if (singleTarget != null) {
-                    matchedSource = TriggerSource.SINGLE_TAP_PLAY_PAUSE
-                    matchedTarget = singleTarget
-                } else if (!isCallActive) {
-                    if (MuseMediaListenerService.isEnabled(applicationContext)) {
-                        passThroughPlayToExternalMusic()
-                        return true
-                    } else {
-                        return false
-                    }
-                }
-            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> false
 
-            KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                val doubleTarget = currentSettings.doubleTapAction.toTargetAssistant()
-                if (doubleTarget != null) {
-                    matchedSource = TriggerSource.DOUBLE_TAP_NEXT
-                    matchedTarget = doubleTarget
-                } else {
-                    return false
-                }
-            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> handleMediaNextWithComboDebounce()
 
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                val tripleTarget = currentSettings.tripleTapAction.toTargetAssistant()
-                if (tripleTarget != null) {
-                    matchedSource = TriggerSource.TRIPLE_TAP_PREV
-                    matchedTarget = tripleTarget
-                } else {
-                    return false
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> handleMediaPreviousImmediate()
+
+            KeyEvent.KEYCODE_ASSIST,
+            KeyEvent.KEYCODE_VOICE_ASSIST,
+            KeyEvent.KEYCODE_SEARCH -> handleHoldAssistKeyImmediate()
+
+            else -> {
+                if (isCallActive) {
+                    BridgeRuntimeState.addLog(
+                        title = "Unmatched BT Key (In Call)",
+                        detail = KeyEvent.keyCodeToString(keyCode),
+                        severity = LogSeverity.INFO
+                    )
                 }
+                false
             }
         }
-
-        if (matchedSource != null && matchedTarget != null) {
-            lastRawKeyHandledMs = SystemClock.elapsedRealtime()
-            MuseTriggerController.handleTrigger(
-                context = applicationContext,
-                source = matchedSource,
-                settings = currentSettings,
-                targetAssistant = matchedTarget
-            )
-            return true
-        }
-
-        if (isCallActive) {
-            BridgeRuntimeState.addLog(
-                title = "Unmatched BT Key (In Call)",
-                detail = KeyEvent.keyCodeToString(keyCode),
-                severity = LogSeverity.INFO
-            )
-        }
-        return false
     }
 
     /**
@@ -2087,6 +2191,7 @@ class MuseTriggerService : Service() {
         private const val EXTRA_VOLUME_PREV_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
         private const val EXTRA_STREAM_VOLUME_MUTED = "android.media.EXTRA_STREAM_VOLUME_MUTED"
         private const val FLOOR_NUDGE_ECHO_GUARD_MS = 550L
+        private const val MEDIA_NEXT_DUPLICATE_GUARD_MS = 110L
         private const val STREAM_BLUETOOTH_SCO = 6
         private const val STREAM_ASSISTANT = 11
         private val WATCHED_VOLUME_STREAMS = intArrayOf(
@@ -2143,15 +2248,30 @@ class MuseTriggerService : Service() {
 
         fun onHardwareKeyFromAccessibility(keyCode: Int): Boolean {
             val svc = instance ?: return false
-            val now = SystemClock.elapsedRealtime()
-            if (now - svc.lastRawKeyHandledMs < 350L) {
-                return true
+            // Never intercept Play/Pause via accessibility fallback; keep Single-Tap unconsumed.
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
+            ) {
+                return false
+            }
+            // Allow rapid 2nd KEYCODE_MEDIA_NEXT into the combo debounce handler.
+            if (keyCode != KeyEvent.KEYCODE_MEDIA_NEXT) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - svc.lastRawKeyHandledMs < 350L) {
+                    return true
+                }
             }
             return svc.dispatchKeyCode(keyCode)
         }
 
         fun onVolumeDownKeyObserved() {
             instance?.handleVolumeDownKeyAtFloor()
+        }
+
+        fun onHoldAssistKeyObserved(): Boolean {
+            val svc = instance ?: return false
+            return svc.handleHoldAssistKeyImmediate()
         }
 
         fun onMuseCallEnded(yieldToMusicFirst: Boolean = true) {

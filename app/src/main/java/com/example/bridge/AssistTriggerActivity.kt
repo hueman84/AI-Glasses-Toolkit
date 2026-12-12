@@ -45,12 +45,12 @@ class AssistTriggerActivity : ComponentActivity() {
 
         scope.launch {
             val settings = MuseBridgePreferences(applicationContext).settingsFlow.first()
-            val target = extraTarget ?: settings.defaultTargetAction.toTargetAssistant()
+            val target = extraTarget ?: settings.keywordRelayAction.toTargetAssistant()
 
             if (target == null) {
                 BridgeRuntimeState.addLog(
-                    title = "Hold Action Unmapped",
-                    detail = "Default Target is set to None in Settings",
+                    title = "Tap & Hold Unmapped",
+                    detail = "Slot 4 (Tap & Hold) is set to None in Settings",
                     severity = LogSeverity.INFO
                 )
             } else if (action == ACTION_WAKE_AND_LAUNCH_MUSE) {

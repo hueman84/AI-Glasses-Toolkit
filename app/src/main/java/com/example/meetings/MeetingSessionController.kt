@@ -154,9 +154,9 @@ object MeetingSessionController {
 
         startDelayJob?.cancel()
         startDelayJob = scope.launch {
-            // Play the full resonant bell chime to completion on A2DP before switching Bluetooth to HFP SCO
-            withTimeoutOrNull(2_000L) {
-                ToolkitSoundEffects.playMeetingStartBellAndWait(appContext)
+            // Play the full Director "Action!" cue to completion on A2DP before switching Bluetooth to HFP SCO
+            withTimeoutOrNull(3_200L) {
+                ToolkitSoundEffects.playMeetingStartActionAndWait(appContext)
             }
             if (_state.value.phase != MeetingCapturePhase.RECORDING) return@launch
 
@@ -286,8 +286,8 @@ object MeetingSessionController {
 
         startDelayJob?.cancel()
         startDelayJob = scope.launch {
-            withTimeoutOrNull(2_000L) {
-                ToolkitSoundEffects.playMeetingStartBellAndWait(appContext)
+            withTimeoutOrNull(3_200L) {
+                ToolkitSoundEffects.playMeetingStartActionAndWait(appContext)
             }
             if (_state.value.phase != MeetingCapturePhase.RECORDING) {
                 runCatching { mediaProjection.stop() }

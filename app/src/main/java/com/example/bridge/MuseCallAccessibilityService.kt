@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -35,6 +36,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var unlockJob: Job? = null
+    private var cameraToggleJob: Job? = null
 
     private var lastAutoClickElapsedMs: Long = 0L
     private var lastAutoClickAction: PendingAccessibilityAction = PendingAccessibilityAction.NONE
@@ -155,7 +157,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
                 TargetAssistant.MUSE -> museRedPhoneVisible ||
                     BluetoothGlassesMonitor.isVoiceAudioMode(audioManager) ||
                     BluetoothGlassesMonitor.isScoAudioActive(audioManager)
-                TargetAssistant.GEMINI_LIVE -> findGeminiEndLiveNode(root) != null ||
+                TargetAssistant.GEMINI_LIVE,
+                TargetAssistant.GEMINI_LIVE_CAMERA -> findGeminiEndLiveNode(root) != null ||
                     MuseMediaListenerService.isGeminiLiveNotificationActive() ||
                     BluetoothGlassesMonitor.isVoiceAudioMode(audioManager) ||
                     BluetoothGlassesMonitor.isScoAudioActive(audioManager)
@@ -174,7 +177,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
             // Retry rapidly with alternating gesture tap & ACTION_CLICK until the call connects.
             val retryMatch = when (target) {
                 TargetAssistant.MUSE -> if (isMuseNavigationDrawerOpen(root)) null else findTopRightTelephoneCandidate(root)
-                TargetAssistant.GEMINI_LIVE -> findGeminiLiveButtonCandidate(root)
+                TargetAssistant.GEMINI_LIVE,
+                TargetAssistant.GEMINI_LIVE_CAMERA -> findGeminiLiveButtonCandidate(root)
                 TargetAssistant.GOOGLE_MEET -> findGoogleMeetJoinButtonCandidate(root)
                 TargetAssistant.MEETING_NOTES -> null
             }
@@ -240,6 +244,10 @@ class MuseCallAccessibilityService : AccessibilityService() {
         BridgeRuntimeState.setCallSessionActive(true, target)
         if (target == TargetAssistant.GEMINI_LIVE) {
             maybePlayCallConnectedChime(TargetAssistant.GEMINI_LIVE, "Gemini Live session active")
+        } else if (target == TargetAssistant.GEMINI_LIVE_CAMERA) {
+            // Keep screen awake for live camera streaming and click Gemini Live's camera toggle button
+            pendingRelockAfterVerifiedStart = false
+            startGeminiLiveCameraToggleLoop()
         }
         if (pendingRelockAfterVerifiedStart) {
             pendingRelockAfterVerifiedStart = false
@@ -278,7 +286,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
         if (root != null) {
             val stillLiveEndCall = when (target) {
                 TargetAssistant.MUSE -> findEndCallNode(root)
-                TargetAssistant.GEMINI_LIVE -> findGeminiEndLiveNode(
+                TargetAssistant.GEMINI_LIVE,
+                TargetAssistant.GEMINI_LIVE_CAMERA -> findGeminiEndLiveNode(
                     root = root,
                     logDiagnostics = true,
                     allowUnlabeledBottomRowFallback = true
@@ -302,7 +311,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
                     )
                 }
             }
-        } else if (target == TargetAssistant.GEMINI_LIVE && MuseMediaListenerService.isGeminiLiveNotificationActive()) {
+        } else if (target.isGeminiLiveFamily && MuseMediaListenerService.isGeminiLiveNotificationActive()) {
             val notifAction = MuseMediaListenerService.endGeminiLiveViaNotification()
             if (notifAction != null) {
                 BridgeRuntimeState.setCallSessionActive(false)
@@ -466,25 +475,34 @@ class MuseCallAccessibilityService : AccessibilityService() {
 
         if (geminiLiveDetected && !justTappedEndCall) {
             maybePlayCallConnectedChime(TargetAssistant.GEMINI_LIVE, "Gemini Live UI connected")
-            if (startCallRetryPending && startCallRetryTarget == TargetAssistant.GEMINI_LIVE) {
-                completeVerifiedCallStart(TargetAssistant.GEMINI_LIVE)
+            if (startCallRetryPending && startCallRetryTarget.isGeminiLiveFamily) {
+                completeVerifiedCallStart(startCallRetryTarget)
             }
+            val currentTarget = BridgeRuntimeState.activeCallTarget.value
             if (!BridgeRuntimeState.isCallSessionActive.value ||
-                BridgeRuntimeState.activeCallTarget.value != TargetAssistant.GEMINI_LIVE
+                currentTarget?.isGeminiLiveFamily != true
             ) {
-                BridgeRuntimeState.setCallSessionActive(true, TargetAssistant.GEMINI_LIVE)
+                val resolvedTarget = if (currentTarget == TargetAssistant.GEMINI_LIVE_CAMERA ||
+                    BridgeRuntimeState.getArmedTarget() == TargetAssistant.GEMINI_LIVE_CAMERA
+                ) {
+                    TargetAssistant.GEMINI_LIVE_CAMERA
+                } else {
+                    TargetAssistant.GEMINI_LIVE
+                }
+                BridgeRuntimeState.setCallSessionActive(true, resolvedTarget)
                 MuseTriggerService.releaseMediaFocusForCall()
             }
         } else if (isBackOnGeminiChat &&
             BridgeRuntimeState.isCallSessionActive.value &&
-            BridgeRuntimeState.activeCallTarget.value == TargetAssistant.GEMINI_LIVE &&
+            BridgeRuntimeState.activeCallTarget.value?.isGeminiLiveFamily == true &&
             !startCallRetryPending &&
             now - lastAutoClickElapsedMs > 4_000L &&
             !MuseMediaListenerService.isGeminiLiveNotificationActive()
         ) {
-            if (armedCallConnectedChimeTarget == TargetAssistant.GEMINI_LIVE) {
+            if (armedCallConnectedChimeTarget?.isGeminiLiveFamily == true) {
                 armedCallConnectedChimeTarget = null
             }
+            cancelGeminiCameraToggleLoop()
             BridgeRuntimeState.setCallSessionActive(false)
             MuseTriggerService.onMuseCallEnded()
             ToolkitSoundEffects.playSessionEndedUhOh(applicationContext, delayMs = 320L)
@@ -492,22 +510,29 @@ class MuseCallAccessibilityService : AccessibilityService() {
 
         val pending = BridgeRuntimeState.getActivePendingAction()
         val armedTarget = BridgeRuntimeState.getArmedTarget()
-        if (pending == PendingAccessibilityAction.NONE || armedTarget != TargetAssistant.GEMINI_LIVE) return
+        if (pending == PendingAccessibilityAction.NONE || armedTarget?.isGeminiLiveFamily != true) return
 
-        if (!processPendingAction(root, pending, TargetAssistant.GEMINI_LIVE, allowSettleDelay = false)) {
+        if (!processPendingAction(root, pending, armedTarget, allowSettleDelay = false)) {
             scheduleRetryPolling()
         }
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        // Observe hardware/BT volume-down presses during active sessions so 2x swipe back still works
-        // even when Android suppresses VOLUME_CHANGED_ACTION at volume 0 (always return false so OS handling is untouched).
-        if (event != null &&
-            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
-            event.action == KeyEvent.ACTION_DOWN &&
-            event.repeatCount == 0
-        ) {
-            MuseTriggerService.onVolumeDownKeyObserved()
+        if (event == null || event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+            return false
+        }
+        when (event.keyCode) {
+            // Observe hardware/BT volume-down presses during active sessions so 2x swipe back still works
+            // even when Android suppresses VOLUME_CHANGED_ACTION at volume 0 (always return false so OS handling is untouched).
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                MuseTriggerService.onVolumeDownKeyObserved()
+                return false
+            }
+            // Observe Bluetooth Tap & Hold assist keys and route to unified Slot 4 action.
+            KeyEvent.KEYCODE_ASSIST,
+            KeyEvent.KEYCODE_VOICE_ASSIST -> {
+                return MuseTriggerService.onHoldAssistKeyObserved()
+            }
         }
         return false
     }
@@ -519,6 +544,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         stopAllTimers()
         cancelHandsFreeUnlock()
+        cancelGeminiCameraToggleLoop()
         BridgeRuntimeState.setAccessibilityConnected(false)
         instanceRef = WeakReference(null)
         return super.onUnbind(intent)
@@ -527,6 +553,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         stopAllTimers()
         cancelHandsFreeUnlock()
+        cancelGeminiCameraToggleLoop()
         serviceScope.cancel()
         BridgeRuntimeState.setAccessibilityConnected(false)
         instanceRef = WeakReference(null)
@@ -536,6 +563,97 @@ class MuseCallAccessibilityService : AccessibilityService() {
     fun cancelHandsFreeUnlock() {
         unlockJob?.cancel()
         unlockJob = null
+    }
+
+    fun cancelGeminiCameraToggleLoop() {
+        cameraToggleJob?.cancel()
+        cameraToggleJob = null
+    }
+
+    /**
+     * Polls rootInActiveWindow every 250ms for up to 3 seconds after entering Gemini Live
+     * to find and click the camera/video feed toggle button (excluding camera flip/switch buttons).
+     * If not found within 3 seconds, logs a clear debug message and leaves the user safely inside
+     * standard Gemini Live.
+     */
+    fun startGeminiLiveCameraToggleLoop() {
+        cancelGeminiCameraToggleLoop()
+        cameraToggleJob = serviceScope.launch {
+            val startedAtMs = SystemClock.elapsedRealtime()
+            val deadlineMs = startedAtMs + GEMINI_CAMERA_POLL_TIMEOUT_MS
+            var attempts = 0
+
+            while (SystemClock.elapsedRealtime() < deadlineMs) {
+                attempts++
+                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                if (!keyguardManager.isKeyguardLocked) {
+                    val activeRoot = rootInActiveWindow?.takeIf {
+                        BridgeRuntimeState.isGeminiPackage(it.packageName?.toString())
+                    } ?: findGeminiWindowRoot()
+
+                    if (activeRoot != null && !isGeminiIdleChatScreen(activeRoot)) {
+                        if (isGeminiLiveCameraAlreadyActive(activeRoot)) {
+                            val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
+                            Log.d(A11Y_TAG, "Gemini Live camera feed already active (+${elapsedMs}ms, attempt #$attempts)")
+                            BridgeRuntimeState.addLog(
+                                title = "Gemini Camera Already On",
+                                detail = "Live camera stream is already active (+${elapsedMs}ms)",
+                                severity = LogSeverity.SUCCESS
+                            )
+                            cameraToggleJob = null
+                            return@launch
+                        }
+
+                        val cameraCandidate = findGeminiLiveCameraButtonNode(activeRoot)
+                        if (cameraCandidate != null) {
+                            val clicked = cameraCandidate.targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            val method = if (clicked) {
+                                "ACTION_CLICK"
+                            } else if (dispatchTapGesture(
+                                    cameraCandidate.bounds.exactCenterX(),
+                                    cameraCandidate.bounds.exactCenterY()
+                                )
+                            ) {
+                                "gesture tap"
+                            } else {
+                                null
+                            }
+
+                            if (method != null) {
+                                val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
+                                val nodeDesc = describeNodeWithBounds(cameraCandidate.targetNode, cameraCandidate.bounds)
+                                Log.d(
+                                    A11Y_TAG,
+                                    "Enabled Gemini Live camera ($method) in +${elapsedMs}ms (attempt #$attempts): $nodeDesc"
+                                )
+                                BridgeRuntimeState.addLog(
+                                    title = "Enabled Gemini Live Camera",
+                                    detail = "${cameraCandidate.reason} ($method, +${elapsedMs}ms): $nodeDesc",
+                                    severity = LogSeverity.SUCCESS
+                                )
+                                cameraToggleJob = null
+                                return@launch
+                            }
+                        }
+                    }
+                }
+
+                val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) break
+                delay(minOf(GEMINI_CAMERA_POLL_INTERVAL_MS, remainingMs))
+            }
+
+            Log.w(
+                A11Y_TAG,
+                "Gemini Live camera toggle button not found within ${GEMINI_CAMERA_POLL_TIMEOUT_MS}ms ($attempts checks); staying in standard Gemini Live."
+            )
+            BridgeRuntimeState.addLog(
+                title = "Gemini Camera Button Not Found",
+                detail = "Camera toggle not detected within 3s ($attempts checks); staying safely in standard Gemini Live",
+                severity = LogSeverity.WARNING
+            )
+            cameraToggleJob = null
+        }
     }
 
     /**
@@ -721,6 +839,10 @@ class MuseCallAccessibilityService : AccessibilityService() {
         lastCallConnectedChimeAtMs = 0L
     }
 
+    fun clearArmedCallConnectedChime() {
+        armedCallConnectedChimeTarget = null
+    }
+
     fun notifyGeminiLiveConnectedFromNotification() {
         maybePlayCallConnectedChime(TargetAssistant.GEMINI_LIVE, "Gemini Live notification active")
     }
@@ -731,13 +853,19 @@ class MuseCallAccessibilityService : AccessibilityService() {
         if (now - lastCallConnectedChimeAtMs < 4_000L) return
         armedCallConnectedChimeTarget = null
         lastCallConnectedChimeAtMs = now
-        ToolkitSoundEffects.playCallInitiatedChime(
-            context = applicationContext,
-            waitForVoiceRoute = true
-        )
+        when (target) {
+            TargetAssistant.GEMINI_LIVE -> ToolkitSoundEffects.playGeminiCallChime(
+                context = applicationContext,
+                waitForVoiceRoute = true
+            )
+            else -> ToolkitSoundEffects.playMuseCallChime(
+                context = applicationContext,
+                waitForVoiceRoute = true
+            )
+        }
         BridgeRuntimeState.addLog(
             title = "${target.shortLabel} Connected",
-            detail = "$reason · played call chime",
+            detail = "$reason · played ${target.shortLabel} chorus",
             severity = LogSeverity.SUCCESS
         )
     }
@@ -747,6 +875,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
         lastAutoClickAction = PendingAccessibilityAction.NONE
         museChatRecoveryAttempts = 0
         lastMuseChatRecoveryAtMs = 0L
+        cancelGeminiCameraToggleLoop()
         stopScanTimers()
     }
 
@@ -854,6 +983,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
 
     private fun stopAllTimers() {
         stopScanTimers()
+        cancelGeminiCameraToggleLoop()
         startCallRetryPending = false
         startCallRetriesRemaining = 0
         missingMuseWindowChecks = 0
@@ -882,8 +1012,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
             return false
         }
 
-        if (target == TargetAssistant.GEMINI_LIVE) {
-            return processGeminiPendingAction(root, action, allowSettleDelay, now)
+        if (target.isGeminiLiveFamily) {
+            return processGeminiPendingAction(root, action, target, allowSettleDelay, now)
         }
         if (target == TargetAssistant.GOOGLE_MEET) {
             return processGoogleMeetPendingAction(root, action, now)
@@ -1010,23 +1140,37 @@ class MuseCallAccessibilityService : AccessibilityService() {
     private fun processGeminiPendingAction(
         root: AccessibilityNodeInfo,
         action: PendingAccessibilityAction,
+        target: TargetAssistant,
         allowSettleDelay: Boolean,
         now: Long
     ): Boolean {
+        val isCameraMode = target == TargetAssistant.GEMINI_LIVE_CAMERA
         return when (action) {
             PendingAccessibilityAction.START_CALL -> {
                 if (findGeminiEndLiveNode(root) != null) {
-                    maybePlayCallConnectedChime(TargetAssistant.GEMINI_LIVE, "Gemini Live already active")
+                    if (!isCameraMode) {
+                        maybePlayCallConnectedChime(TargetAssistant.GEMINI_LIVE, "Gemini Live already active")
+                    }
                     BridgeRuntimeState.clearPendingAction()
                     stopScanTimers()
-                    BridgeRuntimeState.setCallSessionActive(true, TargetAssistant.GEMINI_LIVE)
-                    BridgeRuntimeState.addLog(
-                        title = "Gemini Live Already Active",
-                        detail = "Detected active End Live button in Gemini; skipped auto-tap",
-                        severity = LogSeverity.INFO
-                    )
-                    if (BridgeRuntimeState.consumeRelockAfterCall()) {
-                        scheduleRelock(RE_LOCK_DELAY_MS)
+                    BridgeRuntimeState.setCallSessionActive(true, target)
+                    if (isCameraMode) {
+                        BridgeRuntimeState.consumeRelockAfterCall()
+                        BridgeRuntimeState.addLog(
+                            title = "Gemini Live Active → Camera",
+                            detail = "Already in Gemini Live; enabling live camera feed",
+                            severity = LogSeverity.INFO
+                        )
+                        startGeminiLiveCameraToggleLoop()
+                    } else {
+                        BridgeRuntimeState.addLog(
+                            title = "Gemini Live Already Active",
+                            detail = "Detected active End Live button in Gemini; skipped auto-tap",
+                            severity = LogSeverity.INFO
+                        )
+                        if (BridgeRuntimeState.consumeRelockAfterCall()) {
+                            scheduleRelock(RE_LOCK_DELAY_MS)
+                        }
                     }
                     return true
                 }
@@ -1048,16 +1192,16 @@ class MuseCallAccessibilityService : AccessibilityService() {
                     lastAutoClickAction = PendingAccessibilityAction.START_CALL
                     BridgeRuntimeState.clearPendingAction()
                     stopScanTimers()
-                    BridgeRuntimeState.setCallSessionActive(true, TargetAssistant.GEMINI_LIVE)
+                    BridgeRuntimeState.setCallSessionActive(true, target)
                     BridgeRuntimeState.addLog(
-                        title = "Tapped Gemini Live",
+                        title = if (isCameraMode) "Tapped Gemini Live (Camera)" else "Tapped Gemini Live",
                         detail = "${match.reason} ($tappedMethod): ${describeNodeWithBounds(match.targetNode, match.bounds)}",
                         severity = LogSeverity.SUCCESS
                     )
                     val shouldRelock = BridgeRuntimeState.consumeRelockAfterCall()
-                    pendingRelockAfterVerifiedStart = shouldRelock
+                    pendingRelockAfterVerifiedStart = !isCameraMode && shouldRelock
                     startCallRetryPending = true
-                    startCallRetryTarget = TargetAssistant.GEMINI_LIVE
+                    startCallRetryTarget = target
                     startCallRetriesRemaining = MAX_START_CALL_RETRIES
                     missingMuseWindowChecks = 0
                     mainHandler.removeCallbacks(verifyStartCallRunnable)
@@ -1272,7 +1416,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
     private fun findTargetWindowRoot(target: TargetAssistant): AccessibilityNodeInfo? {
         return when (target) {
             TargetAssistant.MUSE -> findMuseWindowRoot()
-            TargetAssistant.GEMINI_LIVE -> findGeminiWindowRoot()
+            TargetAssistant.GEMINI_LIVE,
+            TargetAssistant.GEMINI_LIVE_CAMERA -> findGeminiWindowRoot()
             TargetAssistant.GOOGLE_MEET -> findGoogleMeetWindowRoot()
             TargetAssistant.MEETING_NOTES -> null
         }
@@ -2570,6 +2715,93 @@ class MuseCallAccessibilityService : AccessibilityService() {
         return GEMINI_LIVE_EXCLUDED_KEYWORDS.any { lowerLabel.contains(it) }
     }
 
+    /**
+     * Searches the active Gemini Live screen hierarchy for the camera/video toggle button.
+     * Matches clickable nodes (or nodes with a clickable ancestor) whose contentDescription or text
+     * contains "Turn on video", "Turn on camera", "Camera", or "Video" (case-insensitive), while
+     * strictly excluding camera-flip ("Switch") and already-active ("Turn off") controls.
+     */
+    private fun findGeminiLiveCameraButtonNode(root: AccessibilityNodeInfo): CallCandidate? {
+        if (!BridgeRuntimeState.isGeminiPackage(root.packageName?.toString())) return null
+
+        val displayMetrics = resources.displayMetrics
+        val screenWidth = displayMetrics.widthPixels.coerceAtLeast(1)
+        val screenHeight = displayMetrics.heightPixels.coerceAtLeast(1)
+        val bounds = Rect()
+
+        var bestCandidate: CallCandidate? = null
+        var bestPriority = Int.MAX_VALUE
+
+        for (node in collectAllNodes(root)) {
+            if (!node.isVisibleToUser || !node.isEnabled) continue
+            val clickable = findClickableSelfOrAncestor(node) ?: continue
+
+            val ownDesc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val ownText = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val parentDesc = clickable.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val parentText = clickable.text?.toString()?.trim()?.lowercase().orEmpty()
+            val combined = "$ownDesc $ownText $parentDesc $parentText".trim()
+            if (combined.isBlank()) continue
+
+            // Exclude camera flip ("Switch"), turn-off toggles, and non-live-camera controls
+            if (GEMINI_CAMERA_EXCLUDED_KEYWORDS.any { combined.contains(it) }) {
+                continue
+            }
+
+            val priority = when {
+                combined.contains("turn on video") ||
+                    combined.contains("turn on camera") ||
+                    combined.contains("start video") ||
+                    combined.contains("start camera") -> 1
+                combined.contains("video") -> 2
+                combined.contains("camera") -> 3
+                else -> Int.MAX_VALUE
+            }
+            if (priority == Int.MAX_VALUE) continue
+
+            clickable.getBoundsInScreen(bounds)
+            if (bounds.left < 0 || bounds.right > screenWidth ||
+                bounds.top < 0 || bounds.bottom > screenHeight ||
+                bounds.width() < 24 || bounds.height() < 24
+            ) {
+                continue
+            }
+
+            if (priority < bestPriority) {
+                bestPriority = priority
+                bestCandidate = CallCandidate(
+                    targetNode = clickable,
+                    bounds = Rect(bounds),
+                    reason = when (priority) {
+                        1 -> "Gemini Live turn-on video/camera match"
+                        2 -> "Gemini Live video button match"
+                        else -> "Gemini Live camera button match"
+                    }
+                )
+            }
+        }
+        return bestCandidate
+    }
+
+    /**
+     * Detects when Gemini Live's camera feed is already streaming (e.g., "Turn off video",
+     * "Turn off camera", or "Switch camera" is already present) so we never accidentally toggle it off.
+     */
+    private fun isGeminiLiveCameraAlreadyActive(root: AccessibilityNodeInfo): Boolean {
+        if (!BridgeRuntimeState.isGeminiPackage(root.packageName?.toString())) return false
+        for (node in collectAllNodes(root)) {
+            if (!node.isVisibleToUser || !node.isEnabled) continue
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val combined = "$desc $text".trim()
+            if (combined.isBlank()) continue
+            if (GEMINI_CAMERA_ALREADY_ON_KEYWORDS.any { combined.contains(it) }) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun findGoogleMeetJoinButtonCandidate(root: AccessibilityNodeInfo): CallCandidate? {
         if (!BridgeRuntimeState.isGoogleMeetPackage(root.packageName?.toString())) return null
         val displayMetrics = resources.displayMetrics
@@ -2717,6 +2949,7 @@ class MuseCallAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val A11Y_TAG = "MuseCallAccessibility"
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val MUSE_START_CALL_VIEW_ID = "com.facebook.aura:id/hatch-voice-call-button"
         private const val MUSE_END_CALL_VIEW_ID = "com.facebook.aura:id/hatch-voice-end-call-button"
@@ -2726,6 +2959,8 @@ class MuseCallAccessibilityService : AccessibilityService() {
         private const val MAX_POLL_ATTEMPTS = 450
         private const val SETTLE_DELAY_MS = 20L
         private const val GEMINI_SETTLE_DELAY_MS = 40L
+        private const val GEMINI_CAMERA_POLL_TIMEOUT_MS = 3_000L
+        private const val GEMINI_CAMERA_POLL_INTERVAL_MS = 250L
         private const val MAX_START_CALL_RETRIES = 6
         private val VERIFY_START_CALL_INTERVALS_MS = longArrayOf(
             280L,
@@ -3005,6 +3240,34 @@ class MuseCallAccessibilityService : AccessibilityService() {
             "transcript",
             "flashlight",
             "switch camera"
+        )
+
+        private val GEMINI_CAMERA_EXCLUDED_KEYWORDS = listOf(
+            "switch",
+            "flip",
+            "front camera",
+            "rear camera",
+            "back camera",
+            "turn off",
+            "stop video",
+            "stop camera",
+            "disable",
+            "share screen",
+            "screen share",
+            "photo",
+            "gallery",
+            "attach",
+            "upload",
+            "image"
+        )
+
+        private val GEMINI_CAMERA_ALREADY_ON_KEYWORDS = listOf(
+            "turn off video",
+            "turn off camera",
+            "stop video",
+            "stop camera",
+            "switch camera",
+            "flip camera"
         )
 
         private val MEET_JOIN_KEYWORDS = listOf(

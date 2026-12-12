@@ -68,8 +68,9 @@ fun AudioAndSessionCard(
     onToggleWake: (Boolean) -> Unit,
     onToggleVolumeSwipeEnd: (Boolean) -> Unit,
     onToggleKeepMusicFocus: (Boolean) -> Unit,
-    onTestBellChime: () -> Unit,
-    onTestCallChime: () -> Unit,
+    onTestMuseChorus: () -> Unit,
+    onTestGeminiChorus: () -> Unit,
+    onTestDirectorAction: () -> Unit,
     onTestEndChime: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -173,34 +174,11 @@ fun AudioAndSessionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onTestBellChime,
+                        onClick = onTestMuseChorus,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("test_chime_bell_button"),
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.chime_test_bell),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onTestCallChime,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("test_chime_call_button"),
+                            .testTag("test_chime_muse_button"),
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
@@ -210,9 +188,60 @@ fun AudioAndSessionCard(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.chime_test_call),
+                            text = stringResource(R.string.chime_test_muse),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onTestGeminiChorus,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("test_chime_gemini_button"),
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.chime_test_gemini),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onTestDirectorAction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("test_chime_action_button"),
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.chime_test_action),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -233,7 +262,7 @@ fun AudioAndSessionCard(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.chime_test_uhoh),
                             style = MaterialTheme.typography.labelMedium,
@@ -383,9 +412,13 @@ fun SetupChecklistCard(
             ChecklistItemRow(
                 icon = Icons.Outlined.RecordVoiceOver,
                 title = stringResource(R.string.checklist_assist_title),
-                subtitle = stringResource(R.string.checklist_assist_desc),
-                isComplete = false,
-                showNeutralStatus = true,
+                subtitle = stringResource(
+                    if (readiness.isDefaultAssistantEnabled) R.string.checklist_assist_ok
+                    else R.string.checklist_assist_desc
+                ),
+                isComplete = readiness.isDefaultAssistantEnabled,
+                showNeutralStatus = false,
+                alwaysShowAction = true,
                 actionLabel = stringResource(R.string.action_configure),
                 onAction = onOpenAssistantSettings,
                 testTag = "checklist_assistant_action"

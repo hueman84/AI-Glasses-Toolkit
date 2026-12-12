@@ -41,13 +41,33 @@
     <string name="target_status_missing">Not installed</string>
 
     <string name="gesture_routing_header">Touchpad Gesture Bindings</string>
-    <string name="gesture_routing_hint">Single, double, triple, and hold taps only start your chosen action (None passes through to your media app). Double-swipe back on the glasses temple is the only gesture that ends active calls and recordings.</string>
-    <string name="gesture_single_tap_title">Single-Tap</string>
-    <string name="gesture_single_tap_keycode">MEDIA_PLAY_PAUSE · HEADSETHOOK</string>
-    <string name="gesture_double_tap_title">Double-Tap</string>
-    <string name="gesture_double_tap_keycode">KEYCODE_MEDIA_NEXT</string>
-    <string name="gesture_triple_tap_title">Triple-Tap</string>
-    <string name="gesture_triple_tap_keycode">KEYCODE_MEDIA_PREVIOUS</string>
+    <string name="gesture_routing_hint">Configure all 4 hands-free trigger slots below. Double-swipe back on the glasses temple ends active calls and recordings.</string>
+    <string name="gesture_single_tap_preserved_title">Single-Tap Preserved for Phone Media</string>
+    <string name="gesture_double_tap_title">Slot 1 · Double-Tap</string>
+    <string name="gesture_double_tap_keycode">KEYCODE_MEDIA_NEXT · Debounced</string>
+    <string name="gesture_triple_tap_title">Slot 2 · Triple-Tap</string>
+    <string name="gesture_triple_tap_keycode">KEYCODE_MEDIA_PREVIOUS · Instant (0ms delay)</string>
+    <string name="gesture_double_double_tap_title">Slot 3 · Double-Double-Tap Combo</string>
+    <string name="gesture_double_double_tap_keycode">KEYCODE_MEDIA_NEXT × 2 · Cancels Slot 1</string>
+    <string name="gesture_combo_debounce_label">Combo Debounce Window: %1$dms</string>
+    <string name="gesture_combo_debounce_hint">600ms–2000ms window for the 2nd double-tap before Slot 1 fires (default 1350ms for Ray-Ban Meta).</string>
+    <string name="gesture_keyword_relay_title">Slot 4 · Tap &amp; Hold</string>
+    <string name="gesture_keyword_relay_keycode">Digital Assistant Hold · Keyword Notification Relay</string>
+    <string name="gesture_notif_access_title">Notification Access (Keyword Relay)</string>
+    <string name="gesture_notif_access_granted">Active · Listening for trigger keyword &amp; auto-dismissing</string>
+    <string name="gesture_notif_access_missing">Enable for Meta AI keyword relay triggers</string>
+    <string name="gesture_notif_access_enable">Enable</string>
+    <string name="gesture_notif_access_open">Settings</string>
+    <string name="gesture_hold_assistant_title">Direct Tap &amp; Hold (Default Assistant)</string>
+    <string name="gesture_hold_assistant_active">Active · AI Glasses Toolkit is set as Default Assistant</string>
+    <string name="gesture_hold_assistant_missing">Not set · Tap Enable &amp; select AI Glasses Toolkit</string>
+    <string name="gesture_hold_assistant_desc">Set AI Glasses Toolkit as Android\u2019s Default Digital Assistant to fire Slot 4 directly on glasses hold.</string>
+    <string name="gesture_keyword_phrase_label">Trigger Keyword Phrase</string>
+    <string name="gesture_keyword_phrase_hint">Matches typed or voice-dictated phrases (e.g. \"TRIGGER_GEMINI\" or \"Trigger Gemini\") in incoming messages and auto-dismisses them.</string>
+    <string name="gesture_keyword_phrase_save">Save</string>
+    <string name="gesture_keyword_phrase_saved_notice">Keyword relay phrase updated to \"%1$s\".</string>
+    <string name="action_test_sound">Test Sound</string>
+    <string name="cd_test_slot_sound">Test confirmation sound for %1$s</string>
 
     <string name="section_audio_session">Call Launch &amp; Audio Routing</string>
     <string name="section_setup_checklist">System Readiness</string>
@@ -65,10 +85,11 @@
     <string name="toggle_keep_music_focus_title">Keep Music Focused After Hang Up</string>
     <string name="toggle_keep_music_focus_desc_on">On: leaves your music app in focus indefinitely after hang-up until music plays &amp; pauses again.</string>
     <string name="toggle_keep_music_focus_desc_off">Off: yields to music for 12s after hang-up, then reclaims gesture focus (1× tap still resumes music).</string>
-    <string name="chimes_test_title">Test Glasses Audio Chimes</string>
-    <string name="chimes_test_desc">Preview the Bluetooth media chimes played on meeting start, call launch, and session end.</string>
-    <string name="chime_test_bell">Bell</string>
-    <string name="chime_test_call">Call</string>
+    <string name="chimes_test_title">Test Glasses Vocal Confirmation Cues</string>
+    <string name="chimes_test_desc">Preview the angelic Muse &amp; Gemini choirs, \"Recording Started\" cue, and session-end \"uh-oh!\".</string>
+    <string name="chime_test_muse">Muse</string>
+    <string name="chime_test_gemini">Gemini</string>
+    <string name="chime_test_action">Recording</string>
     <string name="chime_test_uhoh">Uh-Oh</string>
 
     <string name="checklist_bt_title">Bluetooth Device Access</string>
@@ -83,7 +104,8 @@
     <string name="checklist_battery_title">Unrestricted Background Power</string>
     <string name="checklist_battery_ok">Battery optimization ignored for AI Glasses Toolkit</string>
     <string name="checklist_battery_missing">Disable battery optimization to prevent background kills</string>
-    <string name="checklist_assist_title">Default Digital Assistant (Hold Action)</string>
+    <string name="checklist_assist_title">Default Digital Assistant (Tap &amp; Hold)</string>
+    <string name="checklist_assist_ok">AI Glasses Toolkit is set as Android\u2019s Default Digital Assistant</string>
     <string name="checklist_assist_desc">Set AI Glasses Toolkit in Android Default Digital Assistant settings</string>
     <string name="accessibility_service_label">AI Glasses Toolkit Auto-Tapper</string>
     <string name="accessibility_service_description">Detects when Meta Muse, Google Gemini, or Google Meet opens after a Ray-Ban Meta glasses trigger and taps Call, Live, Join, or Leave/End Call automatically.</string>
@@ -93,9 +115,9 @@
     <string name="checklist_a11y_ok">Enabled for Muse, Gemini Live &amp; Google Meet auto-tapping</string>
     <string name="checklist_a11y_missing">Enable AI Glasses Toolkit in Accessibility &gt; Downloaded apps</string>
 
-    <string name="checklist_media_listener_title">Music Player Control Access</string>
-    <string name="checklist_media_listener_ok">Enabled for direct single-tap music resume &amp; Meet/Live call end</string>
-    <string name="checklist_media_listener_missing">Enable in Notification access for 1× tap resume &amp; instant call hang-up</string>
+    <string name="checklist_media_listener_title">Notification &amp; Keyword Relay Access</string>
+    <string name="checklist_media_listener_ok">Enabled for keyword relay, VoIP call detection &amp; music control</string>
+    <string name="checklist_media_listener_missing">Enable in Notification access for Slot 4 keyword relay &amp; call control</string>
 
     <string name="checklist_muse_title">Meta Muse App (com.facebook.aura)</string>
     <string name="checklist_muse_installed">Installed and ready to launch</string>

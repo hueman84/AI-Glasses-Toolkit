@@ -78,7 +78,38 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.VOICE" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH_LONG_PRESS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+
+        <!-- Android Default Digital Assistant service so glasses Tap & Hold triggers Slot 4 directly -->
+        <service
+            android:name=".bridge.ToolkitVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+        </service>
+
+        <service
+            android:name=".bridge.ToolkitVoiceInteractionSessionService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <!-- Persistent foreground service keeping MediaSession active for AVRCP events -->
         <service
@@ -100,7 +131,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Direct music player resumption via MediaSessionManager.getActiveSessions() -->
+        <!-- NotificationListenerService for Press-and-Hold keyword relay (Slot 4), VoIP call detection & direct music control -->
         <service
             android:name=".bridge.MuseMediaListenerService"
             android:exported="true"

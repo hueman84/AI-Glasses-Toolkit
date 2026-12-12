@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.meetings.MeetingRecordingMode
@@ -30,6 +31,11 @@ enum class TargetAssistant(
         displayName = "Gemini Live",
         shortLabel = "Gemini Live"
     ),
+    GEMINI_LIVE_CAMERA(
+        id = "GEMINI_LIVE_CAMERA",
+        displayName = "Gemini Live (Camera)",
+        shortLabel = "Gemini Cam"
+    ),
     GOOGLE_MEET(
         id = "GOOGLE_MEET",
         displayName = "Google Meet",
@@ -41,9 +47,13 @@ enum class TargetAssistant(
         shortLabel = "Meeting Notes"
     );
 
+    val isGeminiLiveFamily: Boolean
+        get() = this == GEMINI_LIVE || this == GEMINI_LIVE_CAMERA
+
     fun toGestureAction(): GestureAction = when (this) {
         MUSE -> GestureAction.MUSE_CALL
         GEMINI_LIVE -> GestureAction.GEMINI_LIVE
+        GEMINI_LIVE_CAMERA -> GestureAction.LAUNCH_GEMINI_LIVE_CAMERA
         GOOGLE_MEET -> GestureAction.GOOGLE_MEET
         MEETING_NOTES -> GestureAction.MEETING_NOTES
     }
@@ -67,13 +77,18 @@ enum class GestureAction(
     ),
     MUSE_CALL(
         id = "MUSE_CALL",
-        displayName = "Muse Call",
+        displayName = "Launch Muse",
         shortLabel = "Muse"
     ),
     GEMINI_LIVE(
         id = "GEMINI_LIVE",
-        displayName = "Gemini Live",
+        displayName = "Launch Gemini Live",
         shortLabel = "Gemini"
+    ),
+    LAUNCH_GEMINI_LIVE_CAMERA(
+        id = "LAUNCH_GEMINI_LIVE_CAMERA",
+        displayName = "Launch Gemini Live (Camera)",
+        shortLabel = "Gemini Cam"
     ),
     GOOGLE_MEET(
         id = "GOOGLE_MEET",
@@ -82,7 +97,7 @@ enum class GestureAction(
     ),
     MEETING_NOTES(
         id = "MEETING_NOTES",
-        displayName = "Meeting Notes",
+        displayName = "Start / Stop Meeting Recording",
         shortLabel = "Notes"
     );
 
@@ -90,22 +105,25 @@ enum class GestureAction(
         NONE -> null
         MUSE_CALL -> TargetAssistant.MUSE
         GEMINI_LIVE -> TargetAssistant.GEMINI_LIVE
+        LAUNCH_GEMINI_LIVE_CAMERA -> TargetAssistant.GEMINI_LIVE_CAMERA
         GOOGLE_MEET -> TargetAssistant.GOOGLE_MEET
         MEETING_NOTES -> TargetAssistant.MEETING_NOTES
     }
 
     companion object {
         val selectableActions: List<GestureAction> = listOf(
-            NONE,
             MUSE_CALL,
             GEMINI_LIVE,
-            MEETING_NOTES
+            LAUNCH_GEMINI_LIVE_CAMERA,
+            MEETING_NOTES,
+            NONE
         )
 
         fun fromId(id: String?, fallback: GestureAction): GestureAction {
             val resolved = entries.firstOrNull { it.id == id } ?: when (id) {
                 TargetAssistant.MUSE.id -> MUSE_CALL
                 TargetAssistant.GEMINI_LIVE.id -> GEMINI_LIVE
+                TargetAssistant.GEMINI_LIVE_CAMERA.id -> LAUNCH_GEMINI_LIVE_CAMERA
                 TargetAssistant.GOOGLE_MEET.id -> GOOGLE_MEET
                 TargetAssistant.MEETING_NOTES.id -> MEETING_NOTES
                 else -> fallback
@@ -117,9 +135,14 @@ enum class GestureAction(
 
 data class MuseBridgeSettings(
     val defaultTargetAction: GestureAction = GestureAction.MUSE_CALL,
+    // Single-Tap (KEYCODE_MEDIA_PLAY_PAUSE) is always kept unconsumed for normal phone media playback
     val singleTapAction: GestureAction = GestureAction.NONE,
     val doubleTapAction: GestureAction = GestureAction.MUSE_CALL,
-    val tripleTapAction: GestureAction = GestureAction.GEMINI_LIVE,
+    val tripleTapAction: GestureAction = GestureAction.MEETING_NOTES,
+    val doubleDoubleTapAction: GestureAction = GestureAction.GEMINI_LIVE,
+    val doubleDoubleTapDebounceMs: Int = DEFAULT_COMBO_DEBOUNCE_MS,
+    val keywordRelayAction: GestureAction = GestureAction.GEMINI_LIVE,
+    val keywordRelayPhrase: String = DEFAULT_KEYWORD_RELAY_PHRASE,
     val routeBluetoothSco: Boolean = false,
     val wakeScreenOnTrigger: Boolean = true,
     val triggerAgainToEndSession: Boolean = true,
@@ -136,28 +159,39 @@ data class MuseBridgeSettings(
         get() = defaultTargetAction.toTargetAssistant() ?: TargetAssistant.MUSE
 
     val requiresMediaSession: Boolean
-        get() = singleTapAction != GestureAction.NONE ||
-            doubleTapAction != GestureAction.NONE ||
-            tripleTapAction != GestureAction.NONE
+        get() = doubleTapAction != GestureAction.NONE ||
+            tripleTapAction != GestureAction.NONE ||
+            doubleDoubleTapAction != GestureAction.NONE
 
     val gestureSummaryBadge: String
         get() {
             val parts = buildList {
-                if (singleTapAction != GestureAction.NONE) add("1× ${singleTapAction.shortLabel}")
                 if (doubleTapAction != GestureAction.NONE) add("2× ${doubleTapAction.shortLabel}")
+                if (doubleDoubleTapAction != GestureAction.NONE) add("2×2 ${doubleDoubleTapAction.shortLabel}")
                 if (tripleTapAction != GestureAction.NONE) add("3× ${tripleTapAction.shortLabel}")
+                if (keywordRelayAction != GestureAction.NONE) add("Relay ${keywordRelayAction.shortLabel}")
             }
-            return if (parts.isEmpty()) "ASSIST ONLY" else parts.joinToString(" · ")
+            return if (parts.isEmpty()) "UNMAPPED" else "${parts.size}/4 SLOTS"
         }
+
+    companion object {
+        const val MIN_COMBO_DEBOUNCE_MS = 600
+        const val MAX_COMBO_DEBOUNCE_MS = 2_000
+        const val DEFAULT_COMBO_DEBOUNCE_MS = 1_350
+        const val DEFAULT_KEYWORD_RELAY_PHRASE = "TRIGGER_GEMINI"
+    }
 }
 
 class MuseBridgePreferences(private val context: Context) {
 
     private object Keys {
         val DEFAULT_TARGET_ASSISTANT = stringPreferencesKey("default_target_assistant")
-        val SINGLE_TAP_ACTION = stringPreferencesKey("single_tap_action")
         val DOUBLE_TAP_ACTION = stringPreferencesKey("double_tap_action")
         val TRIPLE_TAP_ACTION = stringPreferencesKey("triple_tap_action")
+        val DOUBLE_DOUBLE_TAP_ACTION = stringPreferencesKey("double_double_tap_action")
+        val DOUBLE_DOUBLE_TAP_DEBOUNCE_MS = intPreferencesKey("double_double_tap_debounce_ms")
+        val KEYWORD_RELAY_ACTION = stringPreferencesKey("keyword_relay_action")
+        val KEYWORD_RELAY_PHRASE = stringPreferencesKey("keyword_relay_phrase")
         val FORCE_LEGACY_SCO = booleanPreferencesKey("force_legacy_sco_routing")
         val WAKE_SCREEN_ON_TRIGGER = booleanPreferencesKey("wake_screen_on_trigger")
         val VOLUME_SWIPE_TO_END = booleanPreferencesKey("volume_swipe_to_end_call")
@@ -168,14 +202,34 @@ class MuseBridgePreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<MuseBridgeSettings> = context.museBridgeDataStore.data.map { prefs ->
+        val savedDebounce = (prefs[Keys.DOUBLE_DOUBLE_TAP_DEBOUNCE_MS]
+            ?: MuseBridgeSettings.DEFAULT_COMBO_DEBOUNCE_MS)
+            .coerceIn(
+                MuseBridgeSettings.MIN_COMBO_DEBOUNCE_MS,
+                MuseBridgeSettings.MAX_COMBO_DEBOUNCE_MS
+            )
+        val savedPhrase = prefs[Keys.KEYWORD_RELAY_PHRASE]
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: MuseBridgeSettings.DEFAULT_KEYWORD_RELAY_PHRASE
+
+        val unifiedTapAndHoldAction = GestureAction.fromId(
+            prefs[Keys.KEYWORD_RELAY_ACTION] ?: prefs[Keys.DEFAULT_TARGET_ASSISTANT],
+            GestureAction.GEMINI_LIVE
+        )
+
         MuseBridgeSettings(
-            defaultTargetAction = GestureAction.fromId(
-                prefs[Keys.DEFAULT_TARGET_ASSISTANT],
-                GestureAction.MUSE_CALL
-            ),
-            singleTapAction = GestureAction.fromId(prefs[Keys.SINGLE_TAP_ACTION], GestureAction.NONE),
+            defaultTargetAction = unifiedTapAndHoldAction,
+            singleTapAction = GestureAction.NONE,
             doubleTapAction = GestureAction.fromId(prefs[Keys.DOUBLE_TAP_ACTION], GestureAction.MUSE_CALL),
-            tripleTapAction = GestureAction.fromId(prefs[Keys.TRIPLE_TAP_ACTION], GestureAction.GEMINI_LIVE),
+            tripleTapAction = GestureAction.fromId(prefs[Keys.TRIPLE_TAP_ACTION], GestureAction.MEETING_NOTES),
+            doubleDoubleTapAction = GestureAction.fromId(
+                prefs[Keys.DOUBLE_DOUBLE_TAP_ACTION],
+                GestureAction.GEMINI_LIVE
+            ),
+            doubleDoubleTapDebounceMs = savedDebounce,
+            keywordRelayAction = unifiedTapAndHoldAction,
+            keywordRelayPhrase = savedPhrase,
             routeBluetoothSco = prefs[Keys.FORCE_LEGACY_SCO] ?: false,
             wakeScreenOnTrigger = prefs[Keys.WAKE_SCREEN_ON_TRIGGER] ?: true,
             triggerAgainToEndSession = true,
@@ -191,11 +245,10 @@ class MuseBridgePreferences(private val context: Context) {
     }
 
     suspend fun setDefaultTargetAction(action: GestureAction) {
-        context.museBridgeDataStore.edit { it[Keys.DEFAULT_TARGET_ASSISTANT] = action.id }
-    }
-
-    suspend fun setSingleTapAction(action: GestureAction) {
-        context.museBridgeDataStore.edit { it[Keys.SINGLE_TAP_ACTION] = action.id }
+        context.museBridgeDataStore.edit {
+            it[Keys.DEFAULT_TARGET_ASSISTANT] = action.id
+            it[Keys.KEYWORD_RELAY_ACTION] = action.id
+        }
     }
 
     suspend fun setDoubleTapAction(action: GestureAction) {
@@ -204,6 +257,30 @@ class MuseBridgePreferences(private val context: Context) {
 
     suspend fun setTripleTapAction(action: GestureAction) {
         context.museBridgeDataStore.edit { it[Keys.TRIPLE_TAP_ACTION] = action.id }
+    }
+
+    suspend fun setDoubleDoubleTapAction(action: GestureAction) {
+        context.museBridgeDataStore.edit { it[Keys.DOUBLE_DOUBLE_TAP_ACTION] = action.id }
+    }
+
+    suspend fun setDoubleDoubleTapDebounceMs(debounceMs: Int) {
+        val clamped = debounceMs.coerceIn(
+            MuseBridgeSettings.MIN_COMBO_DEBOUNCE_MS,
+            MuseBridgeSettings.MAX_COMBO_DEBOUNCE_MS
+        )
+        context.museBridgeDataStore.edit { it[Keys.DOUBLE_DOUBLE_TAP_DEBOUNCE_MS] = clamped }
+    }
+
+    suspend fun setKeywordRelayAction(action: GestureAction) {
+        context.museBridgeDataStore.edit {
+            it[Keys.KEYWORD_RELAY_ACTION] = action.id
+            it[Keys.DEFAULT_TARGET_ASSISTANT] = action.id
+        }
+    }
+
+    suspend fun setKeywordRelayPhrase(phrase: String) {
+        val sanitized = phrase.trim().ifEmpty { MuseBridgeSettings.DEFAULT_KEYWORD_RELAY_PHRASE }
+        context.museBridgeDataStore.edit { it[Keys.KEYWORD_RELAY_PHRASE] = sanitized }
     }
 
     suspend fun setRouteBluetoothSco(enabled: Boolean) {

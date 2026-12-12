@@ -28,7 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class TriggerSource(val label: String) {
     SINGLE_TAP_PLAY_PAUSE("1× Tap · Play/Pause"),
     DOUBLE_TAP_NEXT("2× Tap · Next Track"),
+    DOUBLE_DOUBLE_TAP_NEXT("2×2 Tap · Next Combo"),
     TRIPLE_TAP_PREV("3× Tap · Prev Track"),
+    NOTIFICATION_KEYWORD_RELAY("Press & Hold · Keyword Relay"),
     VOICE_ASSIST_INTENT("Hold Action / Voice Assist"),
     HEADSET_HANGUP_SIGNAL("Glasses Hang-Up Key"),
     GLASSES_HFP_END("Glasses HFP Call-End"),
@@ -95,7 +97,8 @@ object MuseTriggerController {
 
         val startCallVisibleOnScreen = !isKeyguardLocked && when (candidateActiveTarget) {
             TargetAssistant.MUSE -> a11yService?.isChatScreenStartCallVisible() == true
-            TargetAssistant.GEMINI_LIVE -> !geminiNotifActive && a11yService?.isGeminiChatScreenIdleVisible() == true
+            TargetAssistant.GEMINI_LIVE,
+            TargetAssistant.GEMINI_LIVE_CAMERA -> !geminiNotifActive && a11yService?.isGeminiChatScreenIdleVisible() == true
             TargetAssistant.GOOGLE_MEET -> !meetNotifActive && a11yService?.isGoogleMeetHomeScreenIdleVisible() == true
             TargetAssistant.MEETING_NOTES -> false
             null -> a11yService?.isChatScreenStartCallVisible() == true
@@ -110,7 +113,7 @@ object MuseTriggerController {
             source == TriggerSource.GLASSES_HFP_END ||
             source == TriggerSource.VOLUME_DOUBLE_SWIPE_DOWN
 
-        val geminiTrackedActive = candidateActiveTarget == TargetAssistant.GEMINI_LIVE &&
+        val geminiTrackedActive = candidateActiveTarget?.isGeminiLiveFamily == true &&
             BridgeRuntimeState.isCallSessionActive.value &&
             !startCallVisibleOnScreen &&
             (isKeyguardLocked || voipAudioActive || recordingActive || audioManager.isMusicActive || a11yService?.isInGeminiWindow() == true || isHangUpOnlySignal)
@@ -159,9 +162,9 @@ object MuseTriggerController {
                 severity = LogSeverity.TRIGGER
             )
 
-            // Fast-path for Gemini Live when locked or backgrounded: invoke the ongoing notification's End action first.
-            if (activeTarget == TargetAssistant.GEMINI_LIVE &&
-                (isKeyguardLocked || detectedLiveTarget != TargetAssistant.GEMINI_LIVE)
+            // Fast-path for Gemini Live (audio or camera) when locked or backgrounded: invoke notification End action first.
+            if (activeTarget.isGeminiLiveFamily &&
+                (isKeyguardLocked || detectedLiveTarget?.isGeminiLiveFamily != true)
             ) {
                 val notifAction = MuseMediaListenerService.endGeminiLiveViaNotification()
                 if (notifAction != null) {
@@ -174,7 +177,7 @@ object MuseTriggerController {
                     controllerScope.launch {
                         delay(850L)
                         val stillRunning = MuseMediaListenerService.isGeminiLiveNotificationActive() ||
-                            MuseCallAccessibilityService.getInstance()?.detectActiveLiveCallTarget() == TargetAssistant.GEMINI_LIVE
+                            MuseCallAccessibilityService.getInstance()?.detectActiveLiveCallTarget()?.isGeminiLiveFamily == true
                         if (!stillRunning) {
                             endAudioSession(appContext, reason = "Ended Gemini Live ($notifAction)")
                         } else {
@@ -250,8 +253,47 @@ object MuseTriggerController {
             return
         }
 
-        // Single/double/triple/hold taps never end an already-running session; tell user to double-swipe back.
+        // Meeting Notes supports hands-free Start / Stop toggle from any assigned gesture or keyword relay
+        if (targetAssistant == TargetAssistant.MEETING_NOTES) {
+            if (MeetingSessionController.isRecording) {
+                MeetingSessionController.stopAndAnalyze(
+                    context = context.applicationContext,
+                    reason = source.label
+                )
+            } else {
+                val origin = if (source == TriggerSource.IN_APP_TEST_MEETING) {
+                    MeetingTriggerOrigin.IN_APP
+                } else {
+                    MeetingTriggerOrigin.GLASSES_GESTURE
+                }
+                MeetingSessionController.startRecording(context.applicationContext, origin)
+            }
+            return
+        }
+
+        // Single/double/triple/combo/hold triggers never end an already-running Muse or Gemini call;
+        // double-swipe back on the glasses temple ends active calls cleanly.
+        // Exception: if audio-only Gemini Live is already active and the user triggers Gemini Live (Camera)
+        // while unlocked, enable the live camera button directly.
         if (callIsActive) {
+            if (!isKeyguardLocked &&
+                activeTarget == TargetAssistant.GEMINI_LIVE &&
+                targetAssistant == TargetAssistant.GEMINI_LIVE_CAMERA &&
+                a11yService != null
+            ) {
+                ToolkitSoundEffects.playGeminiLiveCameraTone(context.applicationContext)
+                BridgeRuntimeState.setCallSessionActive(true, TargetAssistant.GEMINI_LIVE_CAMERA)
+                BridgeRuntimeState.addLog(
+                    title = "Enabling Gemini Live Camera",
+                    detail = "Gemini Live already active; scanning for camera toggle",
+                    severity = LogSeverity.TRIGGER
+                )
+                if (!a11yService.isInGeminiWindow()) {
+                    launchGeminiLiveApp(context)
+                }
+                a11yService.startGeminiLiveCameraToggleLoop()
+                return
+            }
             BridgeRuntimeState.addLog(
                 title = "${activeTarget.shortLabel} Already Active",
                 detail = "Ignored ${source.label} · double-swipe back to end active session",
@@ -266,31 +308,24 @@ object MuseTriggerController {
             severity = LogSeverity.TRIGGER
         )
 
-        // Meeting Notes records natively in the background without screen unlock or Accessibility auto-tapping
-        if (targetAssistant == TargetAssistant.MEETING_NOTES) {
-            val origin = if (source == TriggerSource.IN_APP_TEST_MEETING) {
-                MeetingTriggerOrigin.IN_APP
-            } else {
-                MeetingTriggerOrigin.GLASSES_GESTURE
-            }
-            MeetingSessionController.startRecording(context.applicationContext, origin)
-            return
-        }
-
-        // For Meta Muse & Gemini Live, arm the call-connected chime so it plays ONLY once the live
-        // session is verified active and the Bluetooth voice route has settled (avoiding A2DP->SCO cutoff).
-        if (targetAssistant == TargetAssistant.MUSE || targetAssistant == TargetAssistant.GEMINI_LIVE) {
+        // Distinct confirmation cues per action:
+        // - GEMINI_LIVE_CAMERA: crisp ToneGenerator dual-chirp immediately so it is audibly distinct from audio-only Gemini Live.
+        // - MUSE / GEMINI_LIVE: angelic choir played once the live voice session is verified active.
+        if (targetAssistant == TargetAssistant.GEMINI_LIVE_CAMERA) {
+            a11yService?.clearArmedCallConnectedChime()
+            ToolkitSoundEffects.playGeminiLiveCameraTone(context.applicationContext)
+        } else if (targetAssistant == TargetAssistant.MUSE || targetAssistant == TargetAssistant.GEMINI_LIVE) {
             if (a11yService != null) {
                 a11yService.armCallConnectedChime(targetAssistant)
             } else if (targetAssistant == TargetAssistant.GEMINI_LIVE) {
-                ToolkitSoundEffects.playCallInitiatedChime(
+                ToolkitSoundEffects.playGeminiCallChime(
                     context = context.applicationContext,
                     waitForVoiceRoute = true,
                     initialDelayMs = 450L
                 )
             }
         } else {
-            ToolkitSoundEffects.playCallInitiatedChime(context.applicationContext)
+            ToolkitSoundEffects.playMuseCallChime(context.applicationContext)
         }
 
         // Reset any stale auto-tap debounce from an earlier call so this brand-new trigger taps immediately
@@ -303,7 +338,9 @@ object MuseTriggerController {
         if (isKeyguardLocked && settings.autoUnlockAndRelock) {
             val hasPin = SecurePinStorage(context).hasSavedPin()
             if (hasPin && a11yService != null) {
-                BridgeRuntimeState.markStartedFromLockedScreen(true, windowMs = 40_000L)
+                // Keep the display unlocked for Gemini Live (Camera) so Android does not kill the live camera feed.
+                val shouldRelockAfterStart = targetAssistant != TargetAssistant.GEMINI_LIVE_CAMERA
+                BridgeRuntimeState.markStartedFromLockedScreen(shouldRelockAfterStart, windowMs = 40_000L)
                 BridgeRuntimeState.armAccessibilityAction(
                     action = PendingAccessibilityAction.START_CALL,
                     target = targetAssistant,
@@ -312,7 +349,11 @@ object MuseTriggerController {
                 wakeDeviceFull(context, powerManager)
                 BridgeRuntimeState.addLog(
                     title = "Lock Screen Detected",
-                    detail = "Unlocking for ${targetAssistant.displayName} & post-launch re-lock",
+                    detail = if (shouldRelockAfterStart) {
+                        "Unlocking for ${targetAssistant.displayName} & post-launch re-lock"
+                    } else {
+                        "Unlocking for ${targetAssistant.displayName} (keeping screen awake for camera)"
+                    },
                     severity = LogSeverity.INFO
                 )
                 waitForDeviceUnlockThenExecute(
@@ -555,7 +596,8 @@ object MuseTriggerController {
     fun launchTargetAssistantApp(context: Context, target: TargetAssistant): Boolean {
         return when (target) {
             TargetAssistant.MUSE -> launchMuseApp(context)
-            TargetAssistant.GEMINI_LIVE -> launchGeminiLiveApp(context)
+            TargetAssistant.GEMINI_LIVE,
+            TargetAssistant.GEMINI_LIVE_CAMERA -> launchGeminiLiveApp(context)
             TargetAssistant.GOOGLE_MEET -> launchGoogleMeetApp(context)
             TargetAssistant.MEETING_NOTES -> MeetingSessionController.startRecording(
                 context.applicationContext,
@@ -658,12 +700,17 @@ object MuseTriggerController {
                 0L
             }
             val isEnding = BridgeRuntimeState.getActivePendingAction() == PendingAccessibilityAction.END_CALL
+            val isCameraMode = BridgeRuntimeState.getArmedTarget() == TargetAssistant.GEMINI_LIVE_CAMERA
             BridgeRuntimeState.addLog(
-                title = "Launched Gemini (+${elapsedMs}ms)",
-                detail = if (isEnding) {
-                    "Opened $launchMethod; scanning for End Live button"
+                title = if (isCameraMode && !isEnding) {
+                    "Launched Gemini Camera (+${elapsedMs}ms)"
                 } else {
-                    "Opened $launchMethod; scanning for Gemini Live button"
+                    "Launched Gemini (+${elapsedMs}ms)"
+                },
+                detail = when {
+                    isEnding -> "Opened $launchMethod; scanning for End Live button"
+                    isCameraMode -> "Opened $launchMethod; scanning for Gemini Live & Camera toggle"
+                    else -> "Opened $launchMethod; scanning for Gemini Live button"
                 },
                 severity = LogSeverity.SUCCESS
             )
